@@ -1,0 +1,128 @@
+import AppKit
+import MirrorCore
+
+@MainActor
+final class AndroidDevice: Device {
+    private let adb: ADBClient
+    private let server: Data
+    private var session: AndroidSession?
+    private var audio: AudioPlayer?
+    private var generation = 0
+    private var failures = 0
+
+    override var canControl: Bool { true }
+    var isMirroring: Bool { session != nil }
+
+    init(adb: ADBClient, serial: String, name: String, server: Data) {
+        self.adb = adb; self.server = server
+        super.init(id: serial, name: name)
+    }
+
+    /// adb's view of the device changed (plugged in, authorized, went offline...).
+    func update(state: String) {
+        switch state {
+        case "device":
+            if session == nil && !isHidden { failures = 0; start() }
+        case "unauthorized", "authorizing":
+            stop(); status = "Unlock the phone and tap\n“Allow USB debugging”"
+        default:
+            stop(); status = "Device is \(state).\nReconnect the cable."
+        }
+    }
+
+    override func start() {
+        stop()
+        generation += 1
+        let current = generation
+        status = "Connecting…"
+        canRetry = false
+        if audioEnabled { audio = try? AudioPlayer() }
+
+        let session = AndroidSession(adb: adb, serial: id, server: server,
+                                     config: Settings.sessionConfig(audio: audioEnabled))
+        self.session = session
+        let renderer = renderer, audio = audio
+        let keyFrames = KeyFrameRequester(session)
+
+        // Resize the tile together with the first frame of the new size, not when the size is
+        // announced; otherwise a rotation briefly shows the old picture in the new shape.
+        let pending = PendingSize()
+        session.onSize = { @Sendable width, height in
+            renderer.reset()
+            pending.size = CGSize(width: width, height: height)
+        }
+        session.onVideo = { @Sendable [weak self] sample, keyFrame in
+            guard renderer.enqueue(compressed: sample, keyFrame: keyFrame) else { keyFrames.request(); return }
+            guard let size = pending.size else { return }
+            pending.size = nil
+            DispatchQueue.main.async {
+                guard let self, self.generation == current else { return }
+                self.failures = 0
+                self.videoSize = size
+                self.status = nil
+            }
+        }
+        session.onAudio = { @Sendable data in audio?.play(data) }
+        session.onClipboard = { @Sendable text in
+            DispatchQueue.main.async {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
+        }
+        session.onEnd = { @Sendable [weak self] error in
+            DispatchQueue.main.async {
+                guard let self, self.generation == current, let error else { return }
+                self.didFail(error)
+            }
+        }
+        session.start()
+    }
+
+    override func stop() {
+        generation += 1
+        session?.stop(); session = nil
+        audio?.stop(); audio = nil
+    }
+
+    private func didFail(_ error: Error) {
+        stop()
+        failures += 1
+        guard failures <= 4 else {
+            status = error.localizedDescription
+            canRetry = true
+            return
+        }
+        status = "Reconnecting…"
+        let expected = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(failures) * 0.5) { [weak self] in
+            guard let self, self.generation == expected, !self.isHidden else { return }
+            self.start()
+        }
+    }
+
+    override func send(_ message: ControlMessage) { session?.send(message) }
+    override func didMoveWindow() { send(.resetVideo) }
+
+    override func captureScreenshot(_ done: @escaping @Sendable (Data?) -> Void) {
+        let adb = adb, serial = id
+        DispatchQueue.global(qos: .userInitiated).async {
+            let png = (try? adb.open("exec:screencap -p", on: serial))?.readToEnd()
+            done(png.flatMap { $0.starts(with: [0x89, 0x50, 0x4E, 0x47]) ? $0 : nil })
+        }
+    }
+}
+
+/// Used only from the video thread.
+private final class PendingSize: @unchecked Sendable { var size: CGSize? }
+
+/// Asks for a key frame at most twice a second. Used only from the video thread.
+private final class KeyFrameRequester: @unchecked Sendable {
+    private weak var session: AndroidSession?
+    private var last = Date.distantPast
+    init(_ session: AndroidSession) { self.session = session }
+    func request() {
+        guard Date().timeIntervalSince(last) > 0.5 else { return }
+        last = Date()
+        session?.send(.resetVideo)
+    }
+}

@@ -1,0 +1,330 @@
+import AppKit
+import AVFoundation
+import MirrorCore
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+    private let adb = ADBClient()
+    private let iPhones = IPhoneDiscovery()
+    private let stage = StageView(frame: NSRect(x: 0, y: 0, width: 1100, height: 760))
+    private var window: NSWindow!
+    private var popOuts: [NSWindow: Device] = [:]
+    private var devices: [Device] = []
+    private var serverFile = Data()
+    private var adbProblem: String?
+    private var activity: NSObjectProtocol?
+    private let devicesMenu = NSMenu(title: "Devices")
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        buildMenu()
+        window = NSWindow(contentRect: stage.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          backing: .buffered, defer: false)
+        window.title = "MirrorDesk"
+        window.contentView = stage
+        window.contentMinSize = NSSize(width: 320, height: 360)
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center()
+        window.setFrameAutosaveName("Stage")
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        updateStage()
+
+        if let url = Bundle.main.url(forResource: "scrcpy-server", withExtension: nil), let data = try? Data(contentsOf: url) {
+            serverFile = data
+            trackAndroid()
+        } else {
+            adbProblem = "The Android helper is missing. Build the app with scripts/build-app.sh."
+            updateStage()
+        }
+
+        iPhones.onChange = { [weak self] in self?.iPhonesChanged($0) }
+        AVCaptureDevice.requestAccess(for: .video) { [weak self] _ in
+            DispatchQueue.main.async { self?.iPhones.start() }
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationWillTerminate(_ notification: Notification) { devices.forEach { $0.stop() } }
+
+    // MARK: - Devices
+
+    private func trackAndroid() {
+        let adb = adb
+        let thread = Thread { [weak self] in
+            while true {
+                var problem: String?
+                do {
+                    try adb.ensureServer()
+                    try adb.trackDevices { list in
+                        DispatchQueue.main.async { self?.androidChanged(list, problem: nil) }
+                    }
+                } catch { problem = error.localizedDescription }
+                let message = ADBClient.findExecutable() == nil ? problem : nil
+                DispatchQueue.main.async { self?.androidChanged([], problem: message) }
+                sleep(2) // the adb server was restarted or isn't installed yet
+            }
+        }
+        thread.name = "mirrordesk.adb"
+        thread.start()
+    }
+
+    private func androidChanged(_ list: [ADBDevice], problem: String?) {
+        adbProblem = problem
+        remove { device in device is AndroidDevice && !list.contains { $0.serial == device.id } }
+        for item in list {
+            var device = devices.first { $0.id == item.serial } as? AndroidDevice
+            // The model is unknown until the phone is authorized; recreate to pick up its name.
+            if let old = device, old.name == old.id, item.model != nil { remove { $0 === old }; device = nil }
+            if device == nil {
+                device = AndroidDevice(adb: adb, serial: item.serial, name: item.model ?? item.serial, server: serverFile)
+                add(device!)
+            }
+            device!.update(state: item.state)
+        }
+        updateStage()
+    }
+
+    private func iPhonesChanged(_ list: [AVCaptureDevice]) {
+        remove { device in device is IPhoneDevice && !list.contains { $0.uniqueID == device.id } }
+        for item in list where !devices.contains(where: { $0.id == item.uniqueID }) {
+            let device = IPhoneDevice(device: item)
+            add(device)
+            device.start()
+        }
+        updateStage()
+    }
+
+    private func add(_ device: Device) {
+        device.tile.onPopOut = { [weak self, weak device] in if let device { self?.togglePopOut(device) } }
+        device.tile.onHide = { [weak self, weak device] in if let device { self?.setHidden(true, device) } }
+        devices.append(device)
+    }
+
+    private func remove(where gone: (Device) -> Bool) {
+        for device in devices.filter(gone) {
+            device.stop()
+            closePopOut(device)
+            device.tile.removeFromSuperview()
+        }
+        devices.removeAll(where: gone)
+    }
+
+    private func setHidden(_ hidden: Bool, _ device: Device) {
+        guard device.isHidden != hidden else { return }
+        device.isHidden = hidden
+        if hidden { closePopOut(device); device.stop() } else { device.start() }
+        updateStage()
+    }
+
+    private func updateStage() {
+        stage.show(devices.filter { !$0.isHidden && !$0.isPoppedOut })
+        stage.hintText = adbProblem ?? (devices.isEmpty ? """
+            Connect a phone with a USB cable
+
+            iPhone: unlock it and tap Trust
+            Android: turn on USB debugging in Developer options, then tap Allow
+
+            Connect as many as you like.
+            """ : "All phones are hidden or in their own windows.\nUse the Devices menu to bring them back.")
+
+        // Never let the Mac dim or throttle in the middle of a demo.
+        let active = devices.contains { !$0.isHidden }
+        if active && activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .idleDisplaySleepDisabled, .latencyCritical], reason: "Mirroring a phone")
+        } else if !active, let current = activity {
+            ProcessInfo.processInfo.endActivity(current)
+            activity = nil
+        }
+    }
+
+    // MARK: - Windows
+
+    private func togglePopOut(_ device: Device) {
+        if device.isPoppedOut { closePopOut(device); updateStage(); return }
+        device.isPoppedOut = true
+        updateStage()
+        let height: CGFloat = 760
+        let width = min(1100, max(340, height * device.videoSize.width / device.videoSize.height + 40))
+        let view = StageView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+        let popOut = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        popOut.title = device.name
+        popOut.contentView = view
+        popOut.isReleasedWhenClosed = false
+        popOut.delegate = self
+        popOut.level = window.level
+        view.presenting = stage.presenting
+        view.show([device])
+        popOuts[popOut] = device
+        popOut.center()
+        popOut.makeKeyAndOrderFront(nil)
+    }
+
+    private func closePopOut(_ device: Device) {
+        guard let popOut = popOuts.first(where: { $0.value === device })?.key else { return }
+        popOuts[popOut] = nil
+        device.isPoppedOut = false
+        popOut.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow else { return }
+        if closing === window { NSApp.terminate(nil); return }
+        guard let device = popOuts.removeValue(forKey: closing) else { return }
+        device.isPoppedOut = false
+        updateStage()
+    }
+
+    // MARK: - Menu
+
+    private func buildMenu() {
+        let main = NSMenu()
+        func submenu(_ title: String, _ menu: NSMenu? = nil) -> NSMenu {
+            let item = NSMenuItem(), menu = menu ?? NSMenu(title: title)
+            item.submenu = menu
+            main.addItem(item)
+            return menu
+        }
+        let app = submenu("MirrorDesk")
+        app.addItem(withTitle: "About MirrorDesk", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        app.addItem(withTitle: "Hide MirrorDesk", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "Quit MirrorDesk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let edit = submenu("Edit")
+        edit.addItem(withTitle: "Copy", action: #selector(VideoView.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+
+        devicesMenu.delegate = self
+        _ = submenu("Devices", devicesMenu)
+
+        let view = submenu("View")
+        view.addItem(withTitle: "Presentation Mode", action: #selector(togglePresenting), keyEquivalent: "P").target = self
+        view.addItem(withTitle: "Keep on Top", action: #selector(toggleOnTop), keyEquivalent: "T").target = self
+        view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+            .keyEquivalentModifierMask = [.command, .control]
+
+        let video = submenu("Android Video")
+        for quality in Quality.allCases {
+            let item = video.addItem(withTitle: quality.title, action: #selector(setQuality(_:)), keyEquivalent: "")
+            item.representedObject = quality.rawValue
+            item.target = self
+        }
+        video.addItem(.separator())
+        video.addItem(withTitle: "Use HEVC (H.265)", action: #selector(toggleHEVC), keyEquivalent: "").target = self
+        video.addItem(withTitle: "Show Finger Touches", action: #selector(toggleTouches), keyEquivalent: "").target = self
+
+        let windows = submenu("Window")
+        windows.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windows.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        NSApp.windowsMenu = windows
+        NSApp.mainMenu = main
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        for device in devices {
+            let item = menu.addItem(withTitle: device.name, action: #selector(toggleDevice(_:)), keyEquivalent: "")
+            item.representedObject = device.id
+            item.state = device.isHidden ? .off : .on
+            item.target = self
+        }
+        if devices.isEmpty { menu.addItem(withTitle: "No Devices Connected", action: nil, keyEquivalent: "") }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Connect Android over Wi-Fi…", action: #selector(connectWiFi), keyEquivalent: "").target = self
+    }
+
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(togglePresenting): item.state = stage.presenting ? .on : .off
+        case #selector(toggleOnTop): item.state = window.level == .floating ? .on : .off
+        case #selector(setQuality(_:)): item.state = item.representedObject as? String == Settings.quality.rawValue ? .on : .off
+        case #selector(toggleHEVC): item.state = Settings.hevc ? .on : .off
+        case #selector(toggleTouches): item.state = Settings.showTouches ? .on : .off
+        default: break
+        }
+        return true
+    }
+
+    @objc private func toggleDevice(_ item: NSMenuItem) {
+        guard let device = devices.first(where: { $0.id == item.representedObject as? String }) else { return }
+        setHidden(!device.isHidden, device)
+    }
+
+    @objc private func togglePresenting() {
+        stage.presenting.toggle()
+        for popOut in popOuts.keys { (popOut.contentView as? StageView)?.presenting = stage.presenting }
+    }
+
+    @objc private func toggleOnTop() {
+        let level: NSWindow.Level = window.level == .floating ? .normal : .floating
+        window.level = level
+        popOuts.keys.forEach { $0.level = level }
+    }
+
+    @objc private func setQuality(_ item: NSMenuItem) {
+        guard let quality = (item.representedObject as? String).flatMap(Quality.init) else { return }
+        Settings.quality = quality
+        restartAndroid()
+    }
+
+    @objc private func toggleHEVC() { Settings.hevc.toggle(); restartAndroid() }
+    @objc private func toggleTouches() { Settings.showTouches.toggle(); restartAndroid() }
+
+    private func restartAndroid() {
+        for case let device as AndroidDevice in devices where !device.isHidden && device.isMirroring { device.restart() }
+    }
+
+    @objc private func connectWiFi() {
+        let alert = NSAlert()
+        alert.messageText = "Connect Android over Wi-Fi"
+        alert.informativeText = """
+            On the phone: Developer options → Wireless debugging. Enter the IP address and port shown there.
+
+            The first time, also tap “Pair device with pairing code” and fill in the last two fields.
+            """
+        let fields = ["IP address and port", "Pairing IP address and port (first time)", "Pairing code (first time)"].map { text in
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+            field.placeholderString = text
+            return field
+        }
+        let stack = NSStackView(views: fields)
+        stack.orientation = .vertical
+        stack.frame = NSRect(x: 0, y: 0, width: 300, height: 92)
+        fields.forEach { $0.widthAnchor.constraint(equalToConstant: 300).isActive = true }
+        alert.accessoryView = stack
+        alert.addButton(withTitle: "Connect")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = fields[0]
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        let values = fields.map { $0.stringValue.trimmingCharacters(in: .whitespaces) }
+        let adb = adb
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var failure: String?
+            do {
+                try adb.ensureServer()
+                if !values[1].isEmpty && !values[2].isEmpty {
+                    let reply = try adb.query("host:pair:\(values[2]):\(values[1])")
+                    if !reply.hasPrefix("Successfully paired") { failure = reply }
+                }
+                if failure == nil && !values[0].isEmpty {
+                    let reply = try adb.query("host:connect:\(values[0])")
+                    if !reply.hasPrefix("connected") && !reply.hasPrefix("already connected") { failure = reply }
+                }
+            } catch { failure = error.localizedDescription }
+            guard let message = failure else { return } // success: the phone appears by itself
+            DispatchQueue.main.async { self?.report(message) }
+        }
+    }
+
+    private func report(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = "Could not connect"
+        alert.informativeText = message
+        alert.runModal()
+    }
+}

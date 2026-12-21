@@ -23,6 +23,7 @@ class Device: NSObject {
     var isPoppedOut = false
 
     var canControl: Bool { false }
+    var hasAudio: Bool { true }
 
     init(id: String, name: String) { self.id = id; self.name = name }
 

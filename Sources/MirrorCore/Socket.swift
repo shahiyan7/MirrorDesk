@@ -7,7 +7,7 @@ public struct MirrorError: LocalizedError {
     public var errorDescription: String? { message }
 }
 
-/// Blocking TCP socket to localhost.
+/// Blocking TCP socket.
 ///
 /// Only `shutdown()` may be called from another thread; it unblocks pending reads.
 /// The descriptor itself is closed in `deinit`, so it can never be reused by the
@@ -40,7 +40,25 @@ public final class Socket: @unchecked Sendable {
         }
     }
 
+    /// Takes ownership of a connected descriptor, e.g. one from `TCPListener.accept()`.
+    public init(descriptor: Int32) {
+        fd = descriptor
+        var on: Int32 = 1
+        let len = socklen_t(MemoryLayout<Int32>.size)
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, len)
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, len)
+    }
+
     deinit { Darwin.close(fd) }
+
+    /// The other end's address.
+    public var peer: SocketAddress? {
+        var storage = sockaddr_storage(), len = socklen_t(MemoryLayout<sockaddr_storage>.size)
+        let ok = withUnsafeMutablePointer(to: &storage) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getpeername(fd, $0, &len) == 0 }
+        }
+        return ok ? SocketAddress(storage) : nil
+    }
 
     public func shutdown() { _ = Darwin.shutdown(fd, SHUT_RDWR) }
 

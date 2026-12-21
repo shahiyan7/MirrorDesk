@@ -14,8 +14,8 @@ macOS can mirror one iPhone. MirrorDesk is for mobile developers who need to dem
 - **Finger touches are shown** on Android, so viewers can follow what you tap.
 - **Phone audio** through the Mac, off by default so it doesn't echo in calls (Android 11 or later).
 - **Hide a phone, or open it in its own window.** Screenshots are saved to the Desktop.
-- **Android over Wi-Fi**, including pairing with a code.
-- Plug in and it appears; unplug and it goes. Nothing stays installed on the phone.
+- **No cables needed.** iPhones mirror over Wi-Fi with Screen Mirroring (MirrorDesk shows up like an Apple TV). Android phones pair once by scanning a QR code, then reconnect by themselves.
+- Or plug in and it appears; unplug and it goes. Nothing stays installed on the phone.
 
 iPhones are **view-only**: Apple provides no public way to send touches to one from a Mac.
 
@@ -23,7 +23,8 @@ iPhones are **view-only**: Apple provides no public way to send touches to one f
 
 - macOS 14 or later, with Xcode or its command line tools to build
 - For Android: `adb`, from Android Studio or `brew install android-platform-tools`
-- Cables that carry data, not charge-only ones
+- For Wi-Fi: the phones and the Mac on the same network. Some office and hotel networks block devices from seeing each other; a phone hotspot works as a fallback.
+- For cables: ones that carry data, not charge-only ones
 
 ## Build and run
 
@@ -34,28 +35,37 @@ cd MirrorDesk
 open dist/MirrorDesk.app
 ```
 
-### Connect an Android phone
+The first time it runs, allow MirrorDesk to **find devices on your local network**. Without that, neither phone type can connect over Wi-Fi. (Change it later in System Settings → Privacy & Security → Local Network.)
 
-1. Settings → About phone → tap **Build number** seven times.
-2. Developer options → turn on **USB debugging**. On Xiaomi, also turn on **USB debugging (Security settings)**, or control won't work.
-3. Plug it in and tap **Allow** on the phone.
+### iPhone or iPad over Wi-Fi
 
-For Wi-Fi, use **Devices → Connect Android over Wi-Fi…**
+Open Control Center → **Screen Mirroring** → **MirrorDesk**. Nothing to install on the phone. Several iPhones can mirror at once.
 
-### Connect an iPhone or iPad
+### Android over Wi-Fi (Android 11 or later)
 
-1. Allow **Camera** access when MirrorDesk asks. macOS treats a USB-connected iPhone screen as a camera; your webcam is never used.
-2. Plug it in, unlock it and tap **Trust**.
+1. Settings → About phone → tap **Build number** seven times to unlock Developer options.
+2. In MirrorDesk: **Devices → Pair Android over Wi-Fi…** shows a QR code.
+3. On the phone: Developer options → **Wireless debugging** → **Pair device with QR code**, and scan it.
+
+That's needed once per phone. From then on it connects by itself whenever Wireless debugging is on and it's on the same Wi-Fi. Phones that can't scan can use **Devices → Connect Android with a Pairing Code…**
+
+### With a cable
+
+- **Android:** Developer options → turn on **USB debugging** (on Xiaomi also **USB debugging (Security settings)**, or control won't work). Plug in and tap **Allow**.
+- **iPhone:** allow **Camera** access when MirrorDesk asks (macOS treats a USB-connected iPhone screen as a camera; your webcam is never used). Plug in, unlock and tap **Trust**.
 
 ## How it works
 
 ```
-Android ── scrcpy-server ── adb socket ── H.264/HEVC ──┐
-                                                       ├─ AVSampleBufferDisplayLayer ── Stage window
-iPhone ─── USB ── CoreMediaIO / AVFoundation ── frames ┘
+Android ── scrcpy-server ── adb (USB or Wi-Fi) ── H.264/HEVC ──┐
+iPhone ─── AirPlay (Wi-Fi) ── H.264 ── VideoToolbox ───────────├─ AVSampleBufferDisplayLayer ── Stage window
+iPhone ─── USB ── CoreMediaIO / AVFoundation ── frames ────────┘
 ```
 
-It is written in Swift and AppKit with no third-party libraries. The only bundled component is the scrcpy server, which runs on the Android phone.
+It is written in Swift and AppKit with no third-party libraries. Bundled: the scrcpy server, which runs on the Android phone, and PlayFair, the C code for AirPlay's FairPlay key exchange.
+
+- **iPhone over Wi-Fi** follows the open-source AirPlay receivers [RPiPlay](https://github.com/FD-/RPiPlay) and [UxPlay](https://github.com/FDH2/UxPlay): Bonjour advertising, legacy pairing (Ed25519/X25519), FairPlay, NTP timing and an AES-CTR encrypted H.264 stream, all reimplemented in Swift with CryptoKit and CommonCrypto except PlayFair.
+- **Android over Wi-Fi** uses Android's own Wireless debugging: QR pairing over Bonjour (`_adb-tls-pairing._tcp`), then automatic reconnection (`_adb-tls-connect._tcp`).
 
 - **No polling, no helper processes on the Mac.** MirrorDesk speaks the adb server's socket protocol itself. Device changes are pushed to it, and streams need no forwarded ports.
 - **No copying of video.** Each packet is received into the memory that is handed to the hardware decoder; NAL start codes are rewritten in place.
@@ -65,7 +75,8 @@ It is written in Swift and AppKit with no third-party libraries. The only bundle
 
 | Path | Contents |
 |---|---|
-| `Sources/MirrorCore` | adb client, wire protocol, video assembly, sessions, layout |
+| `Sources/MirrorCore` | adb client, wire protocol, video assembly, sessions, layout, AirPlay receiver, Bonjour, Wi-Fi pairing |
+| `Sources/PlayFair` | FairPlay key exchange (C, GPL-3.0) |
 | `Sources/MirrorDesk` | The app |
 | `Sources/mirrorprobe` | Command-line check of the Android path |
 | `Tests` | Unit tests (`swift test`) |
@@ -81,14 +92,24 @@ swift run -c release mirrorprobe <serial> Resources/scrcpy-server frame.png h264
 Version 0.1.
 
 - **Android:** tested on an Android 16 emulator: H.264, HEVC, receiving audio, two sessions at once, clicks, rotation and separate windows. (The screenshot above is one emulator mirrored twice.) Not yet tested: physical phones, Wi-Fi, typing, clipboard and saving screenshots.
-- **iPhone:** implemented, but **not yet tested with a real device**.
+- **iPhone over Wi-Fi (AirPlay):** every protocol step is covered by tests that play the iPhone's side over real sockets, but FairPlay key decryption can only be checked with a real iPhone, and **it has not been tried with one yet**. The app logs each step: `log stream --predicate 'subsystem == "com.shahiyan7.mirrordesk"'`.
+- **Android QR pairing:** implemented, **not yet tested with a real phone**.
+- **iPhone over USB:** implemented, **not yet tested with a real device**.
 
 Known limits:
 
+- iPhone over Wi-Fi has no sound yet, and its picture is at most 1080 pixels tall: the receiver offers a 1920×1080 screen, the size UxPlay uses by default.
+- AirPlay is not a public protocol. An iOS update could change it; UxPlay has generally been updated quickly when that happens.
 - Screens an app marks as secure (banking, some password fields) are black on Android. Android enforces this.
 - Local builds are signed ad hoc, so macOS may ask for Camera access again after a rebuild.
 - Distributing the app to other Macs needs an Apple Developer ID: set `SIGN_IDENTITY` when building, then notarize it.
 
+## License
+
+Because it includes PlayFair (GPL-3.0), MirrorDesk as a whole is distributed under the **GNU GPL v3**: anyone you give the app to must be able to get its source code. Keep that in mind before selling it as closed source.
+
 ## Credits
+
+iPhone over Wi-Fi uses PlayFair (FairPlay key exchange, GPL-3.0, see `Sources/PlayFair/LICENSE.md`) and FairPlay reply tables from RPiPlay/UxPlay (LGPL-2.1). The protocol work of RPiPlay and UxPlay made this possible.
 
 Android capture uses the server from [scrcpy](https://github.com/Genymobile/scrcpy) 5.1 by Genymobile and Romain Vimont, included unmodified under the Apache License 2.0 (see `Resources/scrcpy-LICENSE.txt`).

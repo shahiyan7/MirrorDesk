@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CryptoKit
 import MirrorCore
 
 @MainActor
@@ -14,6 +15,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var adbProblem: String?
     private var activity: NSObjectProtocol?
     private let devicesMenu = NSMenu(title: "Devices")
+    private lazy var wireless = WirelessADB(adb: adb)
+    private var pairingWindow: PairingWindow?
+    private var airPlay: AirPlayReceiver?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.appearance = NSAppearance(named: .darkAqua)
@@ -34,11 +38,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let url = Bundle.main.url(forResource: "scrcpy-server", withExtension: nil), let data = try? Data(contentsOf: url) {
             serverFile = data
             trackAndroid()
+            wireless.start()
         } else {
             adbProblem = "The Android helper is missing. Build the app with scripts/build-app.sh."
             updateStage()
         }
 
+        startAirPlay()
         iPhones.onChange = { [weak self] in self?.iPhonesChanged($0) }
         AVCaptureDevice.requestAccess(for: .video) { [weak self] _ in
             DispatchQueue.main.async { self?.iPhones.start() }
@@ -96,6 +102,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         updateStage()
     }
 
+    /// iPhones over Wi-Fi: MirrorDesk appears in their Screen Mirroring list.
+    private func startAirPlay() {
+        let defaults = UserDefaults.standard
+        let identity: Curve25519.Signing.PrivateKey
+        if let raw = defaults.data(forKey: "airPlayIdentity"),
+           let saved = try? Curve25519.Signing.PrivateKey(rawRepresentation: raw) {
+            identity = saved
+        } else {
+            identity = Curve25519.Signing.PrivateKey()
+            defaults.set(identity.rawRepresentation, forKey: "airPlayIdentity")
+        }
+        var deviceID = [UInt8](defaults.data(forKey: "airPlayDeviceID") ?? Data())
+        if deviceID.count != 6 {
+            deviceID = (0..<6).map { _ in UInt8.random(in: 0...255) }
+            deviceID[0] = (deviceID[0] | 0x02) & 0xFE // a locally administered address, never a real card's
+            defaults.set(Data(deviceID), forKey: "airPlayDeviceID")
+        }
+        let receiver = AirPlayReceiver(name: "MirrorDesk", identity: identity, deviceID: deviceID)
+        receiver.onMirrorStart = { [weak self] peer in
+            let decoder = AirPlayDecoder()
+            DispatchQueue.main.async { self?.airPlayStarted(peer, decoder: decoder) }
+            return { event in decoder.handle(event) }
+        }
+        receiver.onMirrorEnd = { [weak self] peer in
+            DispatchQueue.main.async { self?.remove { ($0 as? AirPlayDevice)?.stream == peer.stream }; self?.updateStage() }
+        }
+        do {
+            try receiver.start()
+            airPlay = receiver
+        } catch {
+            NSLog("MirrorDesk: AirPlay receiver failed to start: \(error.localizedDescription)")
+        }
+    }
+
+    private func airPlayStarted(_ peer: AirPlayReceiver.Peer, decoder: AirPlayDecoder) {
+        remove { $0.id == peer.id } // the same iPhone starting over
+        add(AirPlayDevice(peer: peer, decoder: decoder))
+        updateStage()
+    }
+
     private func add(_ device: Device) {
         device.tile.onPopOut = { [weak self, weak device] in if let device { self?.togglePopOut(device) } }
         device.tile.onHide = { [weak self, weak device] in if let device { self?.setHidden(true, device) } }
@@ -121,10 +167,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func updateStage() {
         stage.show(devices.filter { !$0.isHidden && !$0.isPoppedOut })
         stage.hintText = adbProblem ?? (devices.isEmpty ? """
-            Connect a phone with a USB cable
+            Connect phones over Wi-Fi or with a cable
 
-            iPhone: unlock it and tap Trust
-            Android: turn on USB debugging in Developer options, then tap Allow
+            iPhone: Control Center → Screen Mirroring → MirrorDesk
+            Android: Devices → Pair Android over Wi-Fi… (once per phone)
+            Cable: iPhone, tap Trust · Android, allow USB debugging
 
             Connect as many as you like.
             """ : "All phones are hidden or in their own windows.\nUse the Devices menu to bring them back.")
@@ -234,7 +281,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         if devices.isEmpty { menu.addItem(withTitle: "No Devices Connected", action: nil, keyEquivalent: "") }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Connect Android over Wi-Fi…", action: #selector(connectWiFi), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Pair Android over Wi-Fi…", action: #selector(pairWiFi), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Connect Android with a Pairing Code…", action: #selector(connectWiFi), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        let iPhone = menu.addItem(withTitle: airPlay == nil ? "iPhone over Wi-Fi is unavailable" : "iPhone over Wi-Fi: Screen Mirroring → MirrorDesk",
+                                  action: nil, keyEquivalent: "")
+        iPhone.isEnabled = false
     }
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -276,6 +328,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func restartAndroid() {
         for case let device as AndroidDevice in devices where !device.isHidden && device.isMirroring { device.restart() }
+    }
+
+    @objc private func pairWiFi() {
+        if pairingWindow == nil {
+            let window = PairingWindow(wireless: wireless)
+            window.onUseCode = { [weak self] in self?.connectWiFi() }
+            window.onClose = { [weak self] in
+                DispatchQueue.main.async { self?.pairingWindow = nil } // after the close finishes
+            }
+            pairingWindow = window
+        }
+        pairingWindow?.show()
     }
 
     @objc private func connectWiFi() {

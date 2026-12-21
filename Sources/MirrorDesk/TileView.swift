@@ -47,7 +47,7 @@ final class TileView: NSView {
             add("circle", "Home", #selector(home))
             add("square.on.square", "Recent apps", #selector(recents))
         }
-        audioButton = add("speaker.slash", "Play phone audio on this Mac", #selector(audio))
+        if device.hasAudio { audioButton = add("speaker.slash", "Play phone audio on this Mac", #selector(audio)) }
         add("camera", "Save screenshot to Desktop", #selector(screenshot))
         if device.canControl { add("rotate.right", "Rotate", #selector(rotatePhone)) }
         add("macwindow.on.rectangle", "Open in its own window", #selector(popOut))

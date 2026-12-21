@@ -11,6 +11,7 @@ final class TileView: NSView {
     private let bezel = NSView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
+    private let statsLabel = NSTextField(labelWithString: "")
     private let retryButton = NSButton(title: "Try Again", target: nil, action: nil)
     private var buttons: [NSButton] = []
     private static let buttonSize: CGFloat = 32, buttonGap: CGFloat = 6
@@ -40,6 +41,13 @@ final class TileView: NSView {
         statusLabel.font = .systemFont(ofSize: 13)
         statusLabel.isSelectable = false
         addSubview(statusLabel)
+        statsLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        statsLabel.textColor = .white
+        statsLabel.wantsLayer = true
+        statsLabel.drawsBackground = true
+        statsLabel.backgroundColor = NSColor.black.withAlphaComponent(0.6)
+        statsLabel.isHidden = true
+        addSubview(statsLabel)
         retryButton.target = self
         retryButton.action = #selector(retry)
         addSubview(retryButton)
@@ -86,12 +94,19 @@ final class TileView: NSView {
     func refresh() {
         statusLabel.stringValue = device.status ?? ""
         statusLabel.isHidden = device.status == nil
+        refreshStats()
         retryButton.isHidden = !device.canRetry || device.status == nil
         nameLabel.isHidden = !showsFooter
         audioButton?.image = NSImage(systemSymbolName: device.audioEnabled ? "speaker.wave.2.fill" : "speaker.slash",
                                      accessibilityDescription: "Phone audio")?
             .withSymbolConfiguration(.init(pointSize: 15, weight: .medium))
         video.renderer.layer.opacity = device.status == nil ? 1 : 0.35
+        needsLayout = true
+    }
+
+    func refreshStats() {
+        statsLabel.stringValue = " \(device.stats ?? "") "
+        statsLabel.isHidden = !Settings.showStats || device.stats == nil || device.status != nil
         needsLayout = true
     }
 
@@ -122,6 +137,8 @@ final class TileView: NSView {
         retryButton.setFrameOrigin(NSPoint(x: screen.midX - retryButton.frame.width / 2, y: statusLabel.frame.maxY + 12))
 
         nameLabel.frame = CGRect(x: 0, y: area.maxY + 8, width: bounds.width, height: 16)
+        statsLabel.sizeToFit()
+        statsLabel.setFrameOrigin(NSPoint(x: screen.minX + 10, y: screen.minY + 34)) // below the phone's status bar
         // On a narrow tile the last buttons drop out.
         let size = Self.buttonSize, step = size + Self.buttonGap
         let visible = showsFooter ? min(buttons.count, max(0, Int((bounds.width + Self.buttonGap) / step))) : 0

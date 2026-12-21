@@ -61,9 +61,17 @@ final class AirPlayDecoder: @unchecked Sendable {
             var created: VTDecompressionSession?
             let attributes = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
                               kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary
-            VTDecompressionSessionCreate(allocator: nil, formatDescription: format, decoderSpecification: nil,
-                                         imageBufferAttributes: attributes, outputCallback: nil,
-                                         decompressionSessionOut: &created)
+            // The media engine, not the CPU; fall back to software only if there's no hardware path.
+            let hardware = [kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder: true] as CFDictionary
+            if VTDecompressionSessionCreate(allocator: nil, formatDescription: format, decoderSpecification: hardware,
+                                            imageBufferAttributes: attributes, outputCallback: nil,
+                                            decompressionSessionOut: &created) != noErr {
+                VTDecompressionSessionCreate(allocator: nil, formatDescription: format, decoderSpecification: nil,
+                                             imageBufferAttributes: attributes, outputCallback: nil,
+                                             decompressionSessionOut: &created)
+            }
+            // Real-time: decode each frame the moment it arrives, never batch for throughput.
+            if let created { VTSessionSetProperty(created, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue) }
             session = created
         case .frame(let sample, _):
             guard let session else { return }

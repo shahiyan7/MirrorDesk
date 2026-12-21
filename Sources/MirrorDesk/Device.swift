@@ -19,6 +19,8 @@ class Device: NSObject {
     var status: String? = "Connecting…" { didSet { tile.refresh() } }
     var canRetry = false { didSet { tile.refresh() } }
     var audioEnabled = false { didSet { tile.refresh() } }
+    /// Live stream numbers (fps, bitrate, lag), shown when Settings.showStats is on.
+    var stats: String? { didSet { if stats != oldValue { tile.refreshStats() } } }
     var isHidden = false
     var isPoppedOut = false
 

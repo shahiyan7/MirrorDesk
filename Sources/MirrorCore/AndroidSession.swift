@@ -13,6 +13,8 @@ public final class AndroidSession: @unchecked Sendable {
         public var bitRate = 16_000_000
         public var audio = false
         public var showTouches = true
+        /// MediaFormat keys for the phone's encoder, e.g. "bitrate-mode:int=2".
+        public var codecOptions = ""
         public init() {}
     }
 
@@ -22,6 +24,8 @@ public final class AndroidSession: @unchecked Sendable {
     /// 48 kHz stereo signed 16-bit little-endian PCM.
     public var onAudio: (Data) -> Void = { _ in }
     public var onClipboard: (String) -> Void = { _ in }
+    /// Every video packet as it arrives: the phone's capture time (µs, its own clock) and size.
+    public var onPacket: (_ pts: UInt64, _ bytes: Int) -> Void = { _, _ in }
     /// Called exactly once. The error is nil if the session ended through `stop()`.
     public var onEnd: (Error?) -> Void = { _ in }
 
@@ -100,12 +104,13 @@ public final class AndroidSession: @unchecked Sendable {
             "video_codec=\(config.codec.rawValue)", "video_bit_rate=\(config.bitRate)",
             "max_size=\(config.maxSize)", "max_fps=\(config.maxFPS)",
             "show_touches=\(config.showTouches)", "stay_awake=true",
+            config.codecOptions.isEmpty ? "" : "video_codec_options=\(config.codecOptions)",
             // Never copy the phone's clipboard unless the user presses Cmd-C.
             "clipboard_autosync=false",
         ]
         let shell = try track(adb.open(
             "shell:CLASSPATH=\(path) app_process / com.genymobile.scrcpy.Server \(Wire.serverVersion) "
-                + options.joined(separator: " "), on: serial))
+                + options.filter { !$0.isEmpty }.joined(separator: " "), on: serial))
         spawn("log") { [self] in
             while let chunk = shell.readSome(max: 4096) {
                 lock.withLock { log = String((log + String(decoding: chunk, as: UTF8.self)).suffix(8192)) }
@@ -159,11 +164,12 @@ public final class AndroidSession: @unchecked Sendable {
             case let .session(width, height):
                 assembler = VideoAssembler(codec: config.codec)
                 onSize(width, height)
-            case let .media(_, keyFrame, _, size):
+            case let .media(isConfig, keyFrame, pts, size):
                 guard size > 0, size <= Wire.maxPacketSize, let memory = malloc(size) else {
                     throw MirrorError("Corrupt video stream")
                 }
                 do { try socket.read(into: memory, count: size) } catch { free(memory); throw error }
+                if !isConfig { onPacket(pts, size) }
                 if let sample = try assembler.assemble(memory, count: size) { onVideo(sample, keyFrame) }
             }
         }

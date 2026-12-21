@@ -72,7 +72,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) {
         // Never leave a phone stuck showing 9:41.
-        for case let device as AndroidDevice in devices { device.setCleanStatusBar(false, wait: true) }
+        for case let device as AndroidDevice in devices {
+            device.setCleanStatusBar(false, wait: true)
+            device.restoreRadio(wait: true)
+        }
         devices.forEach { $0.stop() }
     }
 
@@ -267,6 +270,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// Phones just disconnected, until when: adb can still list one for a moment.
     private var disconnecting: [String: Date] = [:]
 
+    @objc private func toggleStats() {
+        Settings.showStats.toggle()
+        devices.forEach { $0.tile.refreshStats() }
+    }
+
     private func disconnect(_ device: Device) {
         disconnecting[device.id] = Date().addingTimeInterval(15)
         device.disconnect()
@@ -385,6 +393,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let view = submenu("View")
         add(view, "Present", #selector(togglePresenting), "p", [.command, .shift], target: self)
         add(view, "Keep on Top", #selector(toggleOnTop), "t", [.command, .shift], target: self)
+        add(view, "Show Stream Stats", #selector(toggleStats), "i", [.command, .option], target: self)
         view.addItem(.separator())
         add(view, "Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])
 
@@ -430,6 +439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         switch item.action {
         case #selector(togglePresenting): item.title = stage.presenting ? "Stop Presenting" : "Present"
         case #selector(toggleOnTop): item.state = window.level == .floating ? .on : .off
+        case #selector(toggleStats): item.state = Settings.showStats ? .on : .off
         default: break
         }
         return true

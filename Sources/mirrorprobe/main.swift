@@ -15,6 +15,11 @@ var config = AndroidSession.Config()
 config.codec = args.count > 4 ? VideoCodec(rawValue: args[4]) ?? .h264 : .h264
 config.audio = args.contains("audio")
 let seconds = args.count > 5 ? Double(args[5]) ?? 5 : 5
+let env = ProcessInfo.processInfo.environment
+if let v = env["MP_BITRATE"].flatMap(Int.init) { config.bitRate = v }
+if let v = env["MP_SIZE"].flatMap(Int.init) { config.maxSize = v }
+if let v = env["MP_FPS"].flatMap(Int.init) { config.maxFPS = v }
+if let v = env["MP_OPTS"] { config.codecOptions = v }
 
 let adb = ADBClient()
 try adb.ensureServer()
@@ -27,6 +32,13 @@ var lastImage: CVPixelBuffer?, decoder: VTDecompressionSession?, firstFrame: Dat
 var size = (0, 0), endError: Error?, ended = false
 let began = Date()
 
+// Lag: arrival time minus the phone's capture time. The clocks differ by an unknown constant,
+// so the smallest value is the baseline and anything above it is time spent queued on the way.
+var arrivals: [(pts: Double, at: Double, bytes: Int)] = []
+session.onPacket = { pts, bytes in
+    let at = Double(DispatchTime.now().uptimeNanoseconds) / 1e3
+    lock.withLock { arrivals.append((Double(pts), at, bytes)) }
+}
 session.onSize = { w, h in lock.withLock { sizes.append("\(w)x\(h)"); size = (w, h) } }
 session.onAudio = { d in lock.withLock { audioBytes += d.count } }
 session.onEnd = { e in lock.withLock { endError = e; ended = true } }
@@ -78,6 +90,18 @@ lock.withLock {
     if !sorted.isEmpty {
         print(String(format: "decode ms: median %.2f  p95 %.2f  max %.2f", sorted[sorted.count / 2],
                      sorted[Int(Double(sorted.count) * 0.95)], sorted.last!))
+    }
+    if arrivals.count > 10 {
+        let delay = arrivals.map { ($0.at - $0.pts) / 1000 }
+        let base = delay.min()!
+        let lag = delay.map { $0 - base }.sorted()
+        let span = (arrivals.last!.at - arrivals.first!.at) / 1e6
+        let tail = arrivals.suffix(30).map { ($0.at - $0.pts) / 1000 - base }.sorted()
+        let gaps = zip(arrivals.dropFirst(), arrivals).map { ($0.at - $1.at) / 1000 }.sorted()
+        print(String(format: "LAG ms: median %.0f  p95 %.0f  max %.0f  at end %.0f | fps %.1f  Mbps %.2f | gap p95 %.0f max %.0f",
+                     lag[lag.count / 2], lag[Int(Double(lag.count) * 0.95)], lag.last!, tail[tail.count / 2],
+                     Double(arrivals.count) / span, Double(arrivals.reduce(0) { $0 + $1.bytes }) * 8 / span / 1e6,
+                     gaps[Int(Double(gaps.count) * 0.95)], gaps.last!))
     }
     if let endError { print("ended with error: \(endError.localizedDescription)") }
     print("clean shutdown: \(ended)")

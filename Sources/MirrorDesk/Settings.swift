@@ -7,7 +7,7 @@ enum Quality: String, CaseIterable {
         switch self {
         case .sharp: "Sharp (native resolution)"
         case .balanced: "Balanced (1920 px)"
-        case .light: "Light (1280 px, best over Wi-Fi)"
+        case .light: "Light (1280 px)"
         }
     }
 }
@@ -38,6 +38,12 @@ enum Settings {
     static var cleanStatusBar: Bool {
         get { store.object(forKey: "cleanStatusBar") as? Bool ?? true }
         set { store.set(newValue, forKey: "cleanStatusBar") }
+    }
+
+    /// Live fps, bitrate and lag over each phone.
+    static var showStats: Bool {
+        get { store.bool(forKey: "showStats") }
+        set { store.set(newValue, forKey: "showStats") }
     }
 
     static var quality: Quality {

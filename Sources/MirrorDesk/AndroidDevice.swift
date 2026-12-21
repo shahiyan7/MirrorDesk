@@ -10,6 +10,19 @@ final class AndroidDevice: Device {
     private var generation = 0
     private var failures = 0
 
+    // Wireless streaming. Remembered per phone for as long as the app runs.
+    private static var tiers: [String: Int] = [:]
+    private static var rejectsCodecOptions: Set<String> = []
+    /// Constant bitrate, so the encoder can't overshoot the link (measured: a MediaTek encoder
+    /// asked for 4 Mbps sent 15 in VBR mode), and realtime priority.
+    private static let wirelessCodecOptions = "bitrate-mode:int=2,priority:int=0"
+    private var controller: BitrateController?
+    private var usedCodecOptions = false
+    private var gotFrame = false
+    private var radioTuned = false
+
+    var isWireless: Bool { canDisconnect }
+
     override var canControl: Bool { true }
     override var canDisconnect: Bool { id.contains(":") || id.hasPrefix("adb-") }
 
@@ -20,7 +33,10 @@ final class AndroidDevice: Device {
         setCleanStatusBar(false, wait: false)
         stop()
         let adb = adb, serial = id
+        let radio = radioTuned
+        radioTuned = false
         DispatchQueue.global(qos: .userInitiated).async {
+            if radio { _ = (try? adb.open("shell:cmd wifi force-low-latency-mode disabled", on: serial))?.readToEnd() }
             _ = (try? adb.open("shell:settings put global adb_wifi_enabled 0", on: serial))?.readToEnd()
             _ = try? adb.query("host:disconnect:\(serial)")
         }
@@ -52,11 +68,38 @@ final class AndroidDevice: Device {
         canRetry = false
         if audioEnabled { audio = try? AudioPlayer() }
 
-        let session = AndroidSession(adb: adb, serial: id, server: server,
-                                     config: Settings.sessionConfig(audio: audioEnabled))
+        var config = Settings.sessionConfig(audio: audioEnabled)
+        usedCodecOptions = false
+        gotFrame = false
+        if isWireless {
+            let tiers = StreamTier.wireless
+            if controller == nil {
+                let start = Self.tiers[id] ?? (Settings.quality == .sharp ? 0 : Settings.quality == .balanced ? 1 : 2)
+                controller = BitrateController(tier: start, tiers: tiers.count)
+            }
+            let tier = tiers[controller!.tier]
+            config.bitRate = tier.bitRate; config.maxSize = tier.maxSize; config.maxFPS = tier.maxFPS
+            if !Self.rejectsCodecOptions.contains(id) {
+                config.codecOptions = Self.wirelessCodecOptions
+                usedCodecOptions = true
+            }
+            tuneRadio()
+        }
+        let session = AndroidSession(adb: adb, serial: id, server: server, config: config)
         self.session = session
         let renderer = renderer, audio = audio
         let keyFrames = KeyFrameRequester(session)
+
+        // Live queueing-delay measurement on the video thread; decisions on the main thread.
+        let meter = MeterBox()
+        session.onPacket = { @Sendable [weak self] pts, bytes in
+            let now = DispatchTime.now().uptimeNanoseconds / 1000
+            guard let report = meter.meter.add(capture: pts, arrival: now, bytes: bytes) else { return }
+            DispatchQueue.main.async {
+                guard let self, self.generation == current else { return }
+                self.didMeasure(report)
+            }
+        }
 
         // Resize the tile together with the first frame of the new size, not when the size is
         // announced; otherwise a rotation briefly shows the old picture in the new shape.
@@ -72,6 +115,7 @@ final class AndroidDevice: Device {
             DispatchQueue.main.async {
                 guard let self, self.generation == current else { return }
                 self.failures = 0
+                self.gotFrame = true
                 self.videoSize = size
                 self.status = nil
             }
@@ -98,7 +142,45 @@ final class AndroidDevice: Device {
         audio?.stop(); audio = nil
     }
 
+    private func didMeasure(_ report: LagMeter.Report) {
+        stats = String(format: "%.0f fps · %.1f Mbps · %.0f ms", report.fps, report.mbps, report.lag)
+        guard isWireless, var controller else { return }
+        let decision = controller.update(report)
+        self.controller = controller
+        guard decision != .keep else { return }
+        Self.tiers[id] = controller.tier
+        // A fresh encoder at the new rate. The queue behind the old one is dropped with it, so
+        // lag returns to zero at once; the last picture stays up meanwhile.
+        start()
+    }
+
+    /// Android's own low-latency Wi-Fi mode: the radio stops napping between beacons, which
+    /// otherwise holds packets back 50–200 ms. Undone when mirroring ends.
+    private func tuneRadio() {
+        guard !radioTuned else { return }
+        radioTuned = true
+        let adb = adb, serial = id
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = (try? adb.open("shell:cmd wifi force-low-latency-mode enabled", on: serial))?.readToEnd()
+        }
+    }
+
+    /// Puts the phone's Wi-Fi back to normal power saving.
+    func restoreRadio(wait: Bool) {
+        guard radioTuned else { return }
+        radioTuned = false
+        let adb = adb, serial = id
+        let run: @Sendable () -> Void = { _ = (try? adb.open("shell:cmd wifi force-low-latency-mode disabled", on: serial))?.readToEnd() }
+        if wait { run() } else { DispatchQueue.global(qos: .userInitiated).async(execute: run) }
+    }
+
     private func didFail(_ error: Error) {
+        if usedCodecOptions && !gotFrame {
+            // Some encoders refuse constant bitrate. Try again without the extra options.
+            Self.rejectsCodecOptions.insert(id)
+            start()
+            return
+        }
         stop()
         failures += 1
         guard failures <= 4 else {
@@ -147,6 +229,9 @@ final class AndroidDevice: Device {
         }
     }
 }
+
+/// Used only from the video thread.
+private final class MeterBox: @unchecked Sendable { var meter = LagMeter() }
 
 /// Used only from the video thread.
 private final class PendingSize: @unchecked Sendable { var size: CGSize? }

@@ -18,6 +18,7 @@ final class TileView: NSView {
 
     var onPopOut: () -> Void = {}
     var onHide: () -> Void = {}
+    var onDisconnect: () -> Void = {}
     var showsFooter = true { didSet { refresh(); needsLayout = true } }
 
     override var isFlipped: Bool { true }
@@ -59,7 +60,8 @@ final class TileView: NSView {
         add("camera", "Save screenshot to Desktop", #selector(screenshot))
         if device.canControl { add("rotate.right", "Rotate", #selector(rotatePhone)) }
         add("macwindow.on.rectangle", "Open in its own window", #selector(popOut))
-        add("eye.slash", "Hide (bring back from the Devices menu)", #selector(hide))
+        add("eye.slash", "Hide from the stage (bring it back from the Phones menu)", #selector(hide))
+        if device.canDisconnect { add("xmark.circle", "Disconnect", #selector(disconnect)) }
         refresh()
     }
 
@@ -143,6 +145,7 @@ final class TileView: NSView {
     @objc private func audio() { device.toggleAudio() }
     @objc private func popOut() { onPopOut() }
     @objc private func hide() { onHide() }
+    @objc private func disconnect() { onDisconnect() }
     @objc private func retry() { device.restart() }
 
     @objc private func screenshot() {

@@ -11,6 +11,20 @@ final class AndroidDevice: Device {
     private var failures = 0
 
     override var canControl: Bool { true }
+    override var canDisconnect: Bool { id.contains(":") || id.hasPrefix("adb-") }
+
+    /// Turns Wireless debugging off on the phone, as its own switch does. Just dropping the
+    /// connection isn't enough: adb reconnects to the phone within seconds. Pairing is kept, so
+    /// turning the switch back on reconnects it.
+    override func disconnect() {
+        setCleanStatusBar(false, wait: false)
+        stop()
+        let adb = adb, serial = id
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = (try? adb.open("shell:settings put global adb_wifi_enabled 0", on: serial))?.readToEnd()
+            _ = try? adb.query("host:disconnect:\(serial)")
+        }
+    }
     var isMirroring: Bool { session != nil }
 
     init(adb: ADBClient, serial: String, name: String, server: Data) {

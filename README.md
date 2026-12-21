@@ -52,6 +52,8 @@ Open Control Center → **Screen Mirroring** → **MirrorDesk**. Nothing to inst
 
 Scan it from there, not with the camera app or the Quick Settings QR scanner: those read it as a Wi-Fi network and say "Can't connect to Wi-Fi network".
 
+To disconnect a wireless phone, click ⓧ under it (or use the Phones menu). For Android this turns off Wireless debugging on the phone; switch it back on to reconnect, no new pairing needed. Cabled phones disconnect when you unplug them.
+
 That's needed once per phone. From then on it connects by itself whenever Wireless debugging is on and it's on the same Wi-Fi. Phones that can't scan can use **Devices → Connect Android with a Pairing Code…**
 
 ### With a cable

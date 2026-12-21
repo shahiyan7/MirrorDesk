@@ -40,6 +40,17 @@ public final class AirPlayReceiver: @unchecked Sendable {
     private let queue = DispatchQueue(label: "mirrordesk.airplay")
     private var listener: TCPListener?
     private var services: [BonjourService] = []
+    private let sessionsLock = NSLock()
+    private var sessions: [UUID: Socket] = [:] // control connection of each mirroring stream
+
+    /// Ends one iPhone's mirroring, as if it had tapped Stop Mirroring.
+    public func disconnect(stream: UUID) {
+        sessionsLock.withLock { sessions.removeValue(forKey: stream) }?.shutdown()
+    }
+
+    func register(_ stream: UUID, socket: Socket?) {
+        sessionsLock.withLock { sessions[stream] = socket }
+    }
 
     public init(name: String, identity: Curve25519.Signing.PrivateKey, deviceID: [UInt8]) {
         self.name = name
@@ -228,7 +239,11 @@ private final class AirPlaySession: @unchecked Sendable {
                     self.mirror = mirror
                     let streamPeer = AirPlayReceiver.Peer(id: peer.id, name: peer.name, stream: UUID())
                     let receiver = receiver
-                    mirror.start(handler: receiver.onMirrorStart(streamPeer)) { receiver.onMirrorEnd(streamPeer) }
+                    receiver.register(streamPeer.stream, socket: socket)
+                    mirror.start(handler: receiver.onMirrorStart(streamPeer)) {
+                        receiver.register(streamPeer.stream, socket: nil)
+                        receiver.onMirrorEnd(streamPeer)
+                    }
                     replies.append(["type": 110, "dataPort": Int(mirror.port)])
                 case 96:
                     // Audio. Not played yet: take the packets and drop them.

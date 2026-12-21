@@ -150,8 +150,10 @@ final class AirPlayTests: XCTestCase {
         let started = expectation(description: "started"), framed = expectation(description: "frame")
         let ended = expectation(description: "ended")
         let names = Locked<[String]>([])
+        let streamIDs = Locked<[UUID]>([])
         receiver.onMirrorStart = { peer in
             names.mutate { $0.append(peer.name) }
+            streamIDs.mutate { $0.append(peer.stream) }
             started.fulfill()
             return { event in if case .frame = event { framed.fulfill() } }
         }
@@ -233,8 +235,10 @@ final class AirPlayTests: XCTestCase {
         wait(for: [started, framed], timeout: 5)
         XCTAssertEqual(names.value, ["Test iPhone"])
 
-        _ = try request("TEARDOWN", "rtsp://x/1", try plist(["streams": [["type": 110]]]), type: "application/x-apple-binary-plist")
+        // Disconnect from the Mac: the iPhone's control connection is closed.
+        receiver.disconnect(stream: try XCTUnwrap(streamIDs.value.first))
         wait(for: [ended], timeout: 5)
+        XCTAssertNil(control.readSome()) // closed on our side
     }
 
     func testTXTRecord() {

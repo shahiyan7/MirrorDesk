@@ -110,7 +110,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func androidChanged(_ list: [ADBDevice], problem: String?) {
         adbProblem = problem
         remove { device in device is AndroidDevice && !list.contains { $0.serial == device.id } }
-        for item in list {
+        disconnecting = disconnecting.filter { $0.value > Date() }
+        for item in list where disconnecting[item.serial] == nil {
             var device = devices.first { $0.id == item.serial } as? AndroidDevice
             // The model is unknown until the phone is authorized; recreate to pick up its name.
             if let old = device, old.name == old.id, item.model != nil { remove { $0 === old }; device = nil }
@@ -241,13 +242,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func airPlayStarted(_ peer: AirPlayReceiver.Peer, decoder: AirPlayDecoder) {
         remove { $0.id == peer.id } // the same iPhone starting over
-        add(AirPlayDevice(peer: peer, decoder: decoder))
+        let device = AirPlayDevice(peer: peer, decoder: decoder)
+        device.onDisconnect = { [weak self] in self?.airPlay?.disconnect(stream: peer.stream) }
+        add(device)
         updateStage()
     }
 
     private func add(_ device: Device) {
         device.tile.onPopOut = { [weak self, weak device] in if let device { self?.togglePopOut(device) } }
         device.tile.onHide = { [weak self, weak device] in if let device { self?.setHidden(true, device) } }
+        device.tile.onDisconnect = { [weak self, weak device] in if let device { self?.disconnect(device) } }
         devices.append(device)
     }
 
@@ -258,6 +262,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             device.tile.removeFromSuperview()
         }
         devices.removeAll(where: gone)
+    }
+
+    /// Phones just disconnected, until when: adb can still list one for a moment.
+    private var disconnecting: [String: Date] = [:]
+
+    private func disconnect(_ device: Device) {
+        disconnecting[device.id] = Date().addingTimeInterval(15)
+        device.disconnect()
+        remove { $0 === device }
+        updateStage()
+    }
+
+    @objc private func disconnectFromMenu(_ item: NSMenuItem) {
+        guard let device = devices.first(where: { $0.id == item.representedObject as? String }) else { return }
+        disconnect(device)
     }
 
     private func setHidden(_ hidden: Bool, _ device: Device) {
@@ -394,6 +413,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             item.target = self
         }
         if devices.isEmpty { menu.addItem(withTitle: "No Phones Connected", action: nil, keyEquivalent: "") }
+        let wireless = devices.filter(\.canDisconnect)
+        if !wireless.isEmpty {
+            menu.addItem(.separator())
+            for device in wireless {
+                let item = menu.addItem(withTitle: "Disconnect \(device.name)", action: #selector(disconnectFromMenu(_:)), keyEquivalent: "")
+                item.representedObject = device.id
+                item.target = self
+            }
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Connect a Phone…", action: #selector(showConnect(_:)), keyEquivalent: "").target = self
     }

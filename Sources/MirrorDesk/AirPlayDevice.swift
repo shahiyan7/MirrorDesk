@@ -12,6 +12,9 @@ final class AirPlayDevice: Device {
     let decoder: AirPlayDecoder
 
     override var hasAudio: Bool { false }
+    override var canDisconnect: Bool { true }
+    var onDisconnect: () -> Void = {}
+    override func disconnect() { onDisconnect() }
 
     init(peer: AirPlayReceiver.Peer, decoder: AirPlayDecoder) {
         stream = peer.stream

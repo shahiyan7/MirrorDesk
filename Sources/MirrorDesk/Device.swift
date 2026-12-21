@@ -24,6 +24,9 @@ class Device: NSObject {
 
     var canControl: Bool { false }
     var hasAudio: Bool { true }
+    /// Wireless phones can be disconnected from here; cabled ones are unplugged.
+    var canDisconnect: Bool { false }
+    func disconnect() {}
 
     init(id: String, name: String) { self.id = id; self.name = name }
 

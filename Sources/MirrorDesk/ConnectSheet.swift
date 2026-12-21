@@ -53,9 +53,10 @@ final class ConnectSheet: NSObject {
         code.contentTintColor = .linkColor
         let android = Self.page(symbol: nil, title: "Pair an Android Phone over Wi-Fi", steps: [
             "Android 11 or later, on the same Wi-Fi as this Mac.",
-            "Developer options → Wireless debugging → turn it on.",
-            "Tap “Pair device with QR code” and scan this code.",
-        ], extra: [qr, androidStatus, code], footnote: "Needed once per phone. Afterwards it reconnects by itself.")
+            "Developer options → tap the words “Wireless debugging” to open it, and turn it on.",
+            "Tap “Pair device with QR code” there, and scan this code.",
+        ], extra: [qr, androidStatus, code],
+        footnote: "Scan from Wireless debugging, not the camera or Quick Settings scanner: those try to join it as a Wi-Fi network. Needed once per phone.")
 
         let cable = Self.page(symbol: "cable.connector", title: "Connect with a USB Cable", steps: [
             "iPhone or iPad: plug it in, unlock it and tap Trust.",

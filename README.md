@@ -48,7 +48,9 @@ Open Control Center → **Screen Mirroring** → **MirrorDesk**. Nothing to inst
 
 1. Settings → About phone → tap **Build number** seven times to unlock Developer options.
 2. In MirrorDesk: **Devices → Pair Android over Wi-Fi…** shows a QR code.
-3. On the phone: Developer options → **Wireless debugging** → **Pair device with QR code**, and scan it.
+3. On the phone: Developer options → tap the words **Wireless debugging** to open it, turn it on, then **Pair device with QR code**, and scan it.
+
+Scan it from there, not with the camera app or the Quick Settings QR scanner: those read it as a Wi-Fi network and say "Can't connect to Wi-Fi network".
 
 That's needed once per phone. From then on it connects by itself whenever Wireless debugging is on and it's on the same Wi-Fi. Phones that can't scan can use **Devices → Connect Android with a Pairing Code…**
 

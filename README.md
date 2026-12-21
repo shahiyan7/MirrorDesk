@@ -1,24 +1,27 @@
-# MirrorDesk
+# MirrorDesk: screen mirroring for Android and iPhone on Mac
 
-Mirror several Android phones and iPhones on your Mac at once, in a single window you can share in a meeting.
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black)
+![Swift](https://img.shields.io/badge/Swift-5.9-orange)
 
-macOS can mirror one iPhone. MirrorDesk is for mobile developers who need to demo an app on real devices: two Androids, an Android next to an iPhone, or a whole row of them.
+**MirrorDesk is a free, open-source Mac app that mirrors several Android phones and iPhones on your Mac at the same time, in one window you can share in Zoom, Google Meet, Teams or Slack.** Android phones connect over Wi-Fi (QR-code pairing) or USB and can be controlled with the mouse and keyboard; iPhones mirror wirelessly through AirPlay Screen Mirroring, with no app on the phone.
 
-![MirrorDesk showing two Android screens](docs/screenshot.png)
+macOS mirrors only one iPhone, and only yours. MirrorDesk is for mobile developers, QA testers and product teams who demo apps on real devices: two Androids, an Android next to an iPhone, or a whole row of them.
+
+![MirrorDesk mirroring two Android phones side by side on a Mac](docs/screenshot.png)
 
 ## Features
 
-- **One window, every phone.** Screens are arranged automatically and follow rotation. Share that window in Meet, Zoom, Teams or Slack.
-- **Presentation Mode** (⇧⌘P) hides names and buttons so only the phones are visible.
-- **Control Android from the Mac:** click, drag, scroll, type, ⌘C / ⌘V. Right-click or Esc goes back.
-- **Finger touches are shown** on Android, so viewers can follow what you tap.
-- **Made for presenting.** Present (⇧⌘P) leaves only the phones on a neutral stage, with device frames and a ripple wherever you click. Android phones switch to a clean status bar (9:41, full battery, no notification icons) and switch back when you stop.
-- **Phone audio** through the Mac, off by default so it doesn't echo in calls (Android 11 or later).
-- **Hide a phone, or open it in its own window.** Screenshots are saved to the Desktop.
-- **No cables needed.** iPhones mirror over Wi-Fi with Screen Mirroring (MirrorDesk shows up like an Apple TV). Android phones pair once by scanning a QR code, then reconnect by themselves.
-- Or plug in and it appears; unplug and it goes. Nothing stays installed on the phone.
+- **Mirror multiple phones at once.** Android and iPhone side by side in one window, arranged automatically and following rotation.
+- **Wireless screen mirroring.** iPhones use Screen Mirroring (MirrorDesk appears like an Apple TV). Android phones pair once by scanning a QR code, then reconnect by themselves. USB works too: plug in and it appears.
+- **Control Android from your Mac:** click, drag, scroll, type, ⌘C / ⌘V. Right-click or Esc goes back.
+- **Made for presenting.** Present (⇧⌘P) leaves only the phones on a neutral stage, with device frames and a ripple wherever you click. Android switches to a clean status bar (9:41, full battery, no notification icons) and back when you stop.
+- **Low latency over Wi-Fi.** Hardware decoding, and delay-based congestion control that lowers the bitrate before lag builds up. View → Show Stream Stats shows live fps, bitrate and lag.
+- **Phone audio** through the Mac (Android 11+), off by default so it doesn't echo in calls.
+- **Hide a phone or pop it into its own window.** Screenshots go to the Desktop.
+- **Private and safe on shared Wi-Fi.** Asks before any iPhone's screen appears. Nothing stays installed on the phone. No account, no tracking.
 
-iPhones are **view-only**: Apple provides no public way to send touches to one from a Mac.
+iPhones are **view-only**: Apple provides no public way for a Mac app to send touches to an iPhone.
 
 ## Requirements
 
@@ -110,6 +113,23 @@ Known limits:
 - Screens an app marks as secure (banking, some password fields) are black on Android. Android enforces this.
 - Local builds are signed ad hoc, so macOS may ask for Camera access again after a rebuild.
 - Distributing the app to other Macs needs an Apple Developer ID: set `SIGN_IDENTITY` when building, then notarize it.
+
+## FAQ
+
+**How do I mirror my Android phone to my Mac wirelessly?**
+Open MirrorDesk, choose Connect a Phone → Android, and on the phone go to Developer options → Wireless debugging → Pair device with QR code. Scan the code; the phone appears within seconds and reconnects on its own after that.
+
+**Can I mirror an iPhone and an Android phone on a Mac at the same time?**
+Yes. That's what MirrorDesk is built for. iPhones connect through Control Center → Screen Mirroring → MirrorDesk, Android phones over Wi-Fi or USB, and they share one window.
+
+**How do I show my phone screen in a Zoom, Google Meet or Teams call?**
+Mirror the phone in MirrorDesk, then share the MirrorDesk window. Press ⇧⌘P to hide everything but the phones.
+
+**Can I control my iPhone from my Mac?**
+Not from MirrorDesk: iOS doesn't let other apps send touches. Android phones can be fully controlled.
+
+**How is it different from scrcpy, Reflector, AirServer, Vysor or Apple's iPhone Mirroring?**
+scrcpy mirrors Android only and opens one window per phone; MirrorDesk uses scrcpy's server for Android and adds iPhones, a shared stage and presenting tools in a native Mac app. Reflector and AirServer receive iPhones but can't control Android. Apple's iPhone Mirroring shows one iPhone and only your own. MirrorDesk is free and open source.
 
 ## Security
 

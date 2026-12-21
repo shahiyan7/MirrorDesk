@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MirrorDesk: Mirror Android and iPhone Screens on Mac at Once (Free, Open Source)</title>
+<meta name="description" content="Free, open-source Mac app to mirror several Android phones and iPhones at the same time in one window. Wireless Android QR pairing, AirPlay screen mirroring for iPhone, control Android from your Mac, and share it all in Zoom, Meet or Teams.">
+<meta name="keywords" content="screen mirroring mac, mirror android to mac, mirror iphone to mac, android and iphone mirroring, multiple phone screen mirroring, scrcpy mac app, airplay receiver mac, wireless adb, app demo, mobile developer tools">
+<link rel="canonical" href="https://shahiyan7.github.io/MirrorDesk/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="MirrorDesk: Android + iPhone screen mirroring on Mac">
+<meta property="og:description" content="Mirror several Android phones and iPhones on your Mac at once, in one window you can share in a meeting. Free and open source.">
+<meta property="og:url" content="https://shahiyan7.github.io/MirrorDesk/">
+<meta property="og:image" content="https://shahiyan7.github.io/MirrorDesk/social-preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "MirrorDesk",
+  "operatingSystem": "macOS 14 or later",
+  "applicationCategory": "DeveloperApplication",
+  "description": "Mirror several Android phones and iPhones on a Mac at the same time, in one window you can share in a meeting.",
+  "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "codeRepository": "https://github.com/shahiyan7/MirrorDesk",
+  "screenshot": "https://shahiyan7.github.io/MirrorDesk/screenshot.png"
+}
+</script>
+<style>
+  :root { color-scheme: light dark; --fg: #1d1d1f; --muted: #6e6e73; --bg: #fff; --line: #d2d2d7; --accent: #0071e3; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #f5f5f7; --muted: #a1a1a6; --bg: #141416; --line: #38383a; --accent: #2997ff; } }
+  body { margin: 0; font: 17px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); }
+  main { max-width: 860px; margin: 0 auto; padding: 72px 24px 96px; }
+  h1 { font-size: 44px; line-height: 1.1; letter-spacing: -0.02em; margin: 0 0 16px; }
+  h2 { font-size: 24px; margin: 56px 0 12px; }
+  p.lead { font-size: 21px; color: var(--muted); margin: 0 0 28px; }
+  a.button { display: inline-block; background: var(--accent); color: #fff; text-decoration: none; padding: 11px 22px; border-radius: 980px; font-weight: 600; }
+  a { color: var(--accent); }
+  img { width: 100%; height: auto; border-radius: 12px; margin-top: 40px; border: 1px solid var(--line); }
+  ul { padding-left: 20px; }
+  li { margin: 6px 0; }
+  dt { font-weight: 600; margin-top: 18px; }
+  dd { margin: 4px 0 0; color: var(--muted); }
+  footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mirror Android and iPhone screens on your Mac, at the same time.</h1>
+  <p class="lead">MirrorDesk is a free, open-source Mac app for showing real phones in meetings and demos. Several Androids, an Android next to an iPhone, or a whole row of them, in one window you can share in Zoom, Google Meet or Teams.</p>
+  <a class="button" href="https://github.com/shahiyan7/MirrorDesk">Get MirrorDesk on GitHub</a>
+  <img src="screenshot.png" alt="MirrorDesk mirroring two Android phones side by side on a Mac" width="1100" height="792">
+
+  <h2>What it does</h2>
+  <ul>
+    <li><strong>Multiple phones in one window:</strong> Android and iPhone side by side, arranged automatically.</li>
+    <li><strong>Wireless:</strong> iPhones use Screen Mirroring, as with an Apple TV. Android phones pair once with a QR code and reconnect by themselves. USB works too.</li>
+    <li><strong>Control Android from the Mac</strong> with mouse and keyboard, including copy and paste.</li>
+    <li><strong>Made for presenting:</strong> a clean stage, device frames, click ripples, and a tidy Android status bar (9:41, full battery).</li>
+    <li><strong>Low latency:</strong> hardware decoding and congestion control that lowers the bitrate before lag builds up.</li>
+    <li><strong>Safe on shared Wi-Fi:</strong> asks before any iPhone appears. No account, no tracking.</li>
+  </ul>
+
+  <h2>Questions</h2>
+  <dl>
+    <dt>How do I mirror my Android phone to my Mac wirelessly?</dt>
+    <dd>In MirrorDesk choose Connect a Phone → Android. On the phone open Developer options → Wireless debugging → Pair device with QR code, and scan the code.</dd>
+    <dt>Can I mirror an iPhone and an Android phone on a Mac at the same time?</dt>
+    <dd>Yes. iPhones connect through Control Center → Screen Mirroring, Android over Wi-Fi or USB, and both share one window.</dd>
+    <dt>Can I control my iPhone from my Mac?</dt>
+    <dd>No. iOS doesn't let other apps send touches. Android phones can be fully controlled.</dd>
+    <dt>How is it different from scrcpy, Reflector or Apple's iPhone Mirroring?</dt>
+    <dd>scrcpy is Android-only, one window per phone. Reflector receives iPhones but can't control Android. iPhone Mirroring shows one iPhone, your own. MirrorDesk does Android and iPhone together, free and open source.</dd>
+  </dl>
+
+  <footer>MirrorDesk is free software under the GNU GPL v3. Android capture uses the scrcpy server (Apache 2.0). Not affiliated with Apple or Google.</footer>
+</main>
+</body>
+</html>

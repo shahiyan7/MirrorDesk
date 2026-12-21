@@ -7,6 +7,8 @@ final class TileView: NSView {
 
     private unowned let device: Device
     let video: VideoView
+    /// A thin bezel around the screen; concentric with its corners.
+    private let bezel = NSView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let retryButton = NSButton(title: "Try Again", target: nil, action: nil)
@@ -24,6 +26,12 @@ final class TileView: NSView {
         self.device = device
         video = VideoView(device: device)
         super.init(frame: .zero)
+        bezel.wantsLayer = true
+        bezel.layer?.backgroundColor = NSColor(srgbRed: 0.11, green: 0.11, blue: 0.12, alpha: 1).cgColor
+        bezel.layer?.borderColor = NSColor(white: 1, alpha: 0.10).cgColor
+        bezel.layer?.borderWidth = 1
+        bezel.layer?.cornerCurve = .continuous
+        addSubview(bezel)
         addSubview(video)
 
         statusLabel.alignment = .center
@@ -38,8 +46,8 @@ final class TileView: NSView {
         nameLabel.stringValue = device.name
         nameLabel.alignment = .center
         nameLabel.lineBreakMode = .byTruncatingTail
-        nameLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        nameLabel.textColor = .secondaryLabelColor
+        nameLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        nameLabel.textColor = NSColor(white: 1, alpha: 0.7)
         addSubview(nameLabel)
 
         if device.canControl {
@@ -88,7 +96,21 @@ final class TileView: NSView {
     override func layout() {
         super.layout()
         let footer = showsFooter ? Self.footerHeight : 0
-        let screen = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - footer))
+        let area = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - footer))
+        var screen = area
+        bezel.isHidden = !Settings.deviceFrames
+        if Settings.deviceFrames {
+            // Keep the screen's own shape inside the frame, so the picture isn't letterboxed.
+            let padding = max(4, min(area.width, area.height) * 0.028)
+            let inner = area.insetBy(dx: padding, dy: padding)
+            let size = device.videoSize, scale = min(inner.width / max(size.width, 1), inner.height / max(size.height, 1))
+            // Bottom-aligned: phones of different shapes share a baseline, names sit right under them.
+            screen = CGRect(x: inner.midX - size.width * scale / 2, y: inner.maxY - size.height * scale,
+                            width: size.width * scale, height: size.height * scale).integral
+            let outer = screen.insetBy(dx: -padding, dy: -padding)
+            bezel.frame = outer
+            bezel.layer?.cornerRadius = min(screen.width, screen.height) * 0.09 + padding
+        }
         video.frame = screen
 
         let width = max(0, screen.width - 24)
@@ -97,14 +119,14 @@ final class TileView: NSView {
         retryButton.sizeToFit()
         retryButton.setFrameOrigin(NSPoint(x: screen.midX - retryButton.frame.width / 2, y: statusLabel.frame.maxY + 12))
 
-        nameLabel.frame = CGRect(x: 0, y: screen.maxY + 8, width: bounds.width, height: 16)
+        nameLabel.frame = CGRect(x: 0, y: area.maxY + 8, width: bounds.width, height: 16)
         // On a narrow tile the last buttons drop out.
         let size = Self.buttonSize, step = size + Self.buttonGap
         let visible = showsFooter ? min(buttons.count, max(0, Int((bounds.width + Self.buttonGap) / step))) : 0
         var x = (bounds.width - CGFloat(visible) * step + Self.buttonGap) / 2
         for (index, button) in buttons.enumerated() {
             button.isHidden = index >= visible
-            button.frame = CGRect(x: x, y: screen.maxY + 28, width: size, height: size)
+            button.frame = CGRect(x: x, y: area.maxY + 28, width: size, height: size)
             x += step
         }
     }

@@ -100,6 +100,28 @@ final class AndroidDevice: Device {
         }
     }
 
+    private var cleanStatusBar = false
+
+    /// Android's SystemUI demo mode: 9:41, full battery and signal, no notification icons.
+    /// Turned off again when presenting stops, the app quits, or the setting changes.
+    func setCleanStatusBar(_ on: Bool, wait: Bool = false) {
+        guard on != cleanStatusBar else { return }
+        cleanStatusBar = on
+        let demo = "am broadcast -a com.android.systemui.demo -e command"
+        let script = on ? [
+            "settings put global sysui_demo_allowed 1",
+            "\(demo) enter",
+            "\(demo) clock -e hhmm 0941",
+            "\(demo) battery -e level 100 -e plugged false",
+            "\(demo) network -e wifi show -e level 4 -e fully true",
+            "\(demo) network -e mobile hide", // a data-type label ("3G") would still show otherwise
+            "\(demo) notifications -e visible false",
+        ] : ["\(demo) exit", "settings put global sysui_demo_allowed 0"]
+        let adb = adb, serial = id
+        let run: @Sendable () -> Void = { _ = (try? adb.open("shell:" + script.joined(separator: " >/dev/null; ") + " >/dev/null", on: serial))?.readToEnd() }
+        if wait { run() } else { DispatchQueue.global(qos: .userInitiated).async(execute: run) }
+    }
+
     override func send(_ message: ControlMessage) { session?.send(message) }
     override func didMoveWindow() { send(.resetVideo) }
 

@@ -12,8 +12,33 @@ enum Quality: String, CaseIterable {
     }
 }
 
+enum Backdrop: String, CaseIterable {
+    case graphite, black
+    var title: String { self == .graphite ? "Graphite" : "Black" }
+}
+
 enum Settings {
     private static let store = UserDefaults.standard
+
+    static var backdrop: Backdrop {
+        get { store.string(forKey: "backdrop").flatMap(Backdrop.init) ?? .graphite }
+        set { store.set(newValue.rawValue, forKey: "backdrop") }
+    }
+    /// A thin device bezel around each screen.
+    static var deviceFrames: Bool {
+        get { store.object(forKey: "deviceFrames") as? Bool ?? true }
+        set { store.set(newValue, forKey: "deviceFrames") }
+    }
+    /// Ripples where you click a phone, so viewers can follow along.
+    static var showClicks: Bool {
+        get { store.object(forKey: "showClicks") as? Bool ?? true }
+        set { store.set(newValue, forKey: "showClicks") }
+    }
+    /// Android shows 9:41, full battery and no notification icons while presenting.
+    static var cleanStatusBar: Bool {
+        get { store.object(forKey: "cleanStatusBar") as? Bool ?? true }
+        set { store.set(newValue, forKey: "cleanStatusBar") }
+    }
 
     static var quality: Quality {
         get { store.string(forKey: "quality").flatMap(Quality.init) ?? .balanced }

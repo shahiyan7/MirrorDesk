@@ -52,6 +52,36 @@ final class VideoView: NSView {
         window?.makeFirstResponder(self)
         touching = true
         device.send(.touch(.down, point(event)))
+        if Settings.showClicks { ripple(at: convert(event.locationInWindow, from: nil)) }
+    }
+
+    /// A short expanding ring where the click landed, visible to people watching the share.
+    private func ripple(at point: CGPoint) {
+        guard let host = layer else { return }
+        let size: CGFloat = 44
+        let ring = CAShapeLayer()
+        ring.frame = CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size)
+        ring.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: size, height: size), transform: nil)
+        ring.fillColor = NSColor(white: 1, alpha: 0.35).cgColor
+        ring.strokeColor = NSColor(white: 0, alpha: 0.35).cgColor // readable on light screens too
+        ring.lineWidth = 1.5
+        host.addSublayer(ring)
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { ring.removeFromSuperlayer() }
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = reduce ? 1 : 0.5
+        scale.toValue = reduce ? 1 : 1.3
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1
+        fade.toValue = 0
+        let group = CAAnimationGroup()
+        group.animations = [scale, fade]
+        group.duration = 0.45
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        ring.opacity = 0
+        ring.add(group, forKey: "ripple")
+        CATransaction.commit()
     }
 
     override func mouseDragged(with event: NSEvent) {

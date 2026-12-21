@@ -6,22 +6,23 @@ import AppKit
 enum Snapshot {
     static func run(stage: StageView, window: NSWindow, app: AppDelegate) {
         guard let folder = ProcessInfo.processInfo.environment["MIRRORDESK_SNAPSHOT"] else { return }
-        NSLog("MirrorDesk snapshot: into \(folder)")
-        let steps: [(String, () -> Void)] = [
-            ("1-welcome", {}),
-            ("2-welcome-narrow", { window.setContentSize(NSSize(width: 620, height: 900)) }),
-            ("2b-welcome-short", { window.setContentSize(NSSize(width: 620, height: 420)) }),
-            ("3-pairing", { window.setContentSize(NSSize(width: 1100, height: 760)); app.pairWiFi() }),
-            ("4-tiles", { NSApp.windows.filter { $0 !== window && $0.isVisible }.forEach { $0.close() }; app.addDemoDevices() }),
-            ("5-presenting", { app.togglePresenting() }),
+        func sheet() -> NSWindow { window.attachedSheet ?? window }
+        func endSheet() { if let s = window.attachedSheet { window.endSheet(s) } }
+        let steps: [(String, () -> Void, () -> NSWindow)] = [
+            ("1-empty", {}, { window }),
+            ("2-empty-small", { window.setContentSize(NSSize(width: 520, height: 460)) }, { window }),
+            ("3-connect-android", { window.setContentSize(NSSize(width: 1100, height: 760)); app.pairWiFi() }, sheet),
+            ("4-connect-iphone", { app.showConnect(nil) }, sheet),
+            ("5-tiles", { endSheet(); app.addDemoDevices() }, { window }),
+            ("6-presenting", { app.togglePresenting() }, { window }),
+            ("7-settings", { app.togglePresenting(); app.perform(NSSelectorFromString("showSettings")) },
+             { NSApp.windows.first { $0.isVisible && $0 !== window && $0.attachedSheet == nil && $0.sheetParent == nil } ?? window }),
         ]
         func step(_ index: Int) {
             guard index < steps.count else { NSApp.terminate(nil); return }
             steps[index].1()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                let target = NSApp.keyWindow ?? window
-                save(index == 3 ? (NSApp.windows.first { $0 is NSPanel && $0.isVisible } ?? target) : window,
-                     to: "\(folder)/\(steps[index].0).png")
+                save(steps[index].2(), to: "\(folder)/\(steps[index].0).png")
                 step(index + 1)
             }
         }
@@ -29,11 +30,9 @@ enum Snapshot {
     }
 
     private static func save(_ window: NSWindow, to path: String) {
-        guard let view = window.contentView?.superview ?? window.contentView,
-              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        // The window contents: the macOS 26 title bar doesn't render in an offscreen capture.
+        guard let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
-        do { try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path)) }
-        catch { NSLog("MirrorDesk snapshot: \(error.localizedDescription)") }
-        NSLog("MirrorDesk snapshot: \(path) \(rep.pixelsWide)x\(rep.pixelsHigh)")
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     }
 }

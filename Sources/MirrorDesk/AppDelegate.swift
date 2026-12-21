@@ -15,31 +15,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var adbProblem: String?
     private var activity: NSObjectProtocol?
     private let devicesMenu = NSMenu(title: "Devices")
+    private let toolbarPhonesMenu = NSMenu(title: "Phones")
     private lazy var wireless = WirelessADB(adb: adb)
-    private var pairingWindow: PairingWindow?
     private var airPlay: AirPlayReceiver?
-    private let welcome = WelcomeView()
-    private var localNetworkButton: NSButton?
+    private let empty = EmptyStageView()
+    private lazy var connectSheet: ConnectSheet = {
+        let sheet = ConnectSheet(wireless: wireless)
+        sheet.onUseCode = { [weak self] in self?.connectWiFi() }
+        return sheet
+    }()
+    private lazy var settingsWindow = SettingsWindow { [weak self] change in self?.settingsChanged(change) }
     private var airPlayVisible: Bool?
-    private let phonesMenu = NSMenu(title: "Phones")
     private var presentItem: NSToolbarItem?
     private var pinItem: NSToolbarItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.appearance = NSAppearance(named: .darkAqua)
         buildMenu()
         window = NSWindow(contentRect: stage.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.title = "MirrorDesk"
         window.contentView = stage
-        stage.welcome = welcome
-        buildWelcome()
+        stage.empty = empty
+        empty.onConnect = { [weak self] in self?.showConnect(nil) }
+        stage.backdrop = Settings.backdrop == .black ? .black : StageView.graphite
         let toolbar = NSToolbar(identifier: "Stage")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         window.toolbar = toolbar
         window.toolbarStyle = .unified
-        window.contentMinSize = NSSize(width: 320, height: 360)
+        window.contentMinSize = NSSize(width: 420, height: 420)
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
@@ -66,7 +70,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) { devices.forEach { $0.stop() } }
+    func applicationWillTerminate(_ notification: Notification) {
+        // Never leave a phone stuck showing 9:41.
+        for case let device as AndroidDevice in devices { device.setCleanStatusBar(false, wait: true) }
+        devices.forEach { $0.stop() }
+    }
 
     // MARK: - Devices
 
@@ -102,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 add(device!)
             }
             device!.update(state: item.state)
+            if stage.presenting && Settings.cleanStatusBar && item.state == "device" { device!.setCleanStatusBar(true) }
         }
         updateStage()
     }
@@ -154,27 +163,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         updateWelcome()
     }
 
-    // MARK: - Welcome
+    // MARK: - Status and connecting
 
-    private func buildWelcome() {
-        welcome.android.addButton("Show QR Code", primary: true) { [weak self] in self?.pairWiFi() }
-        welcome.android.addButton("Use a Pairing Code…", primary: false) { [weak self] in self?.connectWiFi() }
-        localNetworkButton = welcome.iPhone.addButton("Open Local Network Settings", primary: false) {
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!)
+    private var connectionStatus: ConnectionStatus {
+        var status = ConnectionStatus()
+        switch (airPlay != nil, airPlayVisible) {
+        case (false, _): status.iPhone = (.problem, "Couldn't start. Quit and reopen MirrorDesk.")
+        case (true, true?): status.iPhone = (.ready, "Ready. iPhones on this Wi-Fi can see “\(airPlay!.name)”.")
+        case (true, false?): status.iPhone = (.problem, "Blocked. Allow MirrorDesk in Local Network settings.")
+        case (true, nil): status.iPhone = (.waiting, "Waiting for Local Network access. Click Allow when macOS asks.")
         }
+        status.iPhoneNeedsSettings = airPlayVisible != true
+        if let adbProblem { status.android = (.problem, adbProblem) }
+        return status
     }
 
     private func updateWelcome() {
-        switch (airPlay != nil, airPlayVisible) {
-        case (false, _): welcome.iPhone.readiness = .problem("Couldn't start. Restart MirrorDesk.")
-        case (true, true?): welcome.iPhone.readiness = .ready("Ready: visible to iPhones as “\(airPlay!.name)”")
-        case (true, false?): welcome.iPhone.readiness = .problem("Turn on Local Network access for MirrorDesk")
-        case (true, nil): welcome.iPhone.readiness = .waiting("Waiting for Local Network access: click Allow when macOS asks, or turn it on in Settings")
+        let status = connectionStatus
+        empty.update(status)
+        connectSheet.update(status)
+    }
+
+    /// The Connect sheet. Menu items may name a tab.
+    @objc func showConnect(_ sender: Any?) {
+        var tab = ConnectSheet.Tab.iPhone
+        if let item = sender as? NSMenuItem, let raw = item.representedObject as? Int, let chosen = ConnectSheet.Tab(rawValue: raw) { tab = chosen }
+        presentConnect(tab)
+    }
+
+    func pairWiFi() { presentConnect(.android) }
+
+    private func presentConnect(_ tab: ConnectSheet.Tab) {
+        if window.attachedSheet === connectSheet.window { connectSheet.select(tab); return }
+        guard window.attachedSheet == nil else { return }
+        window.makeKeyAndOrderFront(nil)
+        connectSheet.update(connectionStatus)
+        connectSheet.present(on: window, tab: tab)
+    }
+
+    private func settingsChanged(_ change: SettingsWindow.Change) {
+        switch change {
+        case .appearance:
+            stage.backdrop = Settings.backdrop == .black ? .black : StageView.graphite
+            for popOut in popOuts.keys { (popOut.contentView as? StageView)?.backdrop = stage.backdrop }
+            devices.forEach { $0.tile.refresh() }
+        case .androidVideo: restartAndroid()
+        case .presentation: applyCleanStatusBar()
         }
-        localNetworkButton?.isHidden = airPlayVisible == true
-        welcome.android.readiness = adbProblem.map { .problem($0) } ?? .ready("Ready to pair")
-        welcome.needsLayout = true
-        welcome.iPhone.needsLayout = true
+    }
+
+    /// Android's own demo mode: fixed clock, full battery and signal, no notification icons.
+    private func applyCleanStatusBar() {
+        let on = stage.presenting && Settings.cleanStatusBar
+        for case let device as AndroidDevice in devices { device.setCleanStatusBar(on) }
     }
 
     /// Placeholder tiles for `Snapshot`.
@@ -219,9 +260,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func updateStage() {
         stage.show(devices.filter { !$0.isHidden && !$0.isPoppedOut })
-        stage.showsWelcome = devices.isEmpty
+        stage.showsEmpty = devices.isEmpty
         updateWelcome()
-        stage.hintText = "All phones are hidden or in their own windows.\nUse Phones in the toolbar to bring them back."
+        stage.hintText = "All phones are hidden or in their own windows.\nChoose one from the Phones menu to bring it back."
 
         // Never let the Mac dim or throttle in the middle of a demo.
         let active = devices.contains { !$0.isHidden }
@@ -282,71 +323,76 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             main.addItem(item)
             return menu
         }
+        func add(_ menu: NSMenu, _ title: String, _ action: Selector?, _ key: String = "",
+                 _ modifiers: NSEvent.ModifierFlags = .command, target: AnyObject? = nil, tag: Int? = nil) {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            item.target = target
+            if let tag { item.representedObject = tag }
+        }
+
         let app = submenu("MirrorDesk")
-        app.addItem(withTitle: "About MirrorDesk", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        add(app, "About MirrorDesk", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
         app.addItem(.separator())
-        app.addItem(withTitle: "Hide MirrorDesk", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        app.addItem(withTitle: "Quit MirrorDesk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        add(app, "Settings…", #selector(showSettings), ",", target: self)
+        app.addItem(.separator())
+        add(app, "Hide MirrorDesk", #selector(NSApplication.hide(_:)), "h")
+        add(app, "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
+        add(app, "Show All", #selector(NSApplication.unhideAllApplications(_:)))
+        app.addItem(.separator())
+        add(app, "Quit MirrorDesk", #selector(NSApplication.terminate(_:)), "q")
+
+        let file = submenu("File")
+        add(file, "Connect a Phone…", #selector(showConnect(_:)), "n", target: self)
+        add(file, "Pair Android over Wi-Fi…", #selector(showConnect(_:)), "n", [.command, .shift],
+            target: self, tag: ConnectSheet.Tab.android.rawValue)
+        add(file, "Connect Android with a Pairing Code…", #selector(connectWiFi), target: self)
+        file.addItem(.separator())
+        add(file, "Close", #selector(NSWindow.performClose(_:)), "w")
 
         let edit = submenu("Edit")
-        edit.addItem(withTitle: "Copy", action: #selector(VideoView.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-
-        devicesMenu.delegate = self
-        _ = submenu("Devices", devicesMenu)
+        add(edit, "Copy", #selector(VideoView.copy(_:)), "c")
+        add(edit, "Paste", #selector(NSText.paste(_:)), "v")
 
         let view = submenu("View")
-        view.addItem(withTitle: "Presentation Mode", action: #selector(togglePresenting), keyEquivalent: "P").target = self
-        view.addItem(withTitle: "Keep on Top", action: #selector(toggleOnTop), keyEquivalent: "T").target = self
-        view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
-            .keyEquivalentModifierMask = [.command, .control]
+        add(view, "Present", #selector(togglePresenting), "p", [.command, .shift], target: self)
+        add(view, "Keep on Top", #selector(toggleOnTop), "t", [.command, .shift], target: self)
+        view.addItem(.separator())
+        add(view, "Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])
 
-        let video = submenu("Android Video")
-        for quality in Quality.allCases {
-            let item = video.addItem(withTitle: quality.title, action: #selector(setQuality(_:)), keyEquivalent: "")
-            item.representedObject = quality.rawValue
-            item.target = self
-        }
-        video.addItem(.separator())
-        video.addItem(withTitle: "Use HEVC (H.265)", action: #selector(toggleHEVC), keyEquivalent: "").target = self
-        video.addItem(withTitle: "Show Finger Touches", action: #selector(toggleTouches), keyEquivalent: "").target = self
+        devicesMenu.title = "Phones"
+        devicesMenu.delegate = self
+        _ = submenu("Phones", devicesMenu)
 
         let windows = submenu("Window")
-        windows.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        windows.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        add(windows, "Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")
+        add(windows, "Zoom", #selector(NSWindow.performZoom(_:)))
+        windows.addItem(.separator())
+        add(windows, "Bring All to Front", #selector(NSApplication.arrangeInFront(_:)))
         NSApp.windowsMenu = windows
         NSApp.mainMenu = main
     }
 
+    @objc private func showSettings() { settingsWindow.show() }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        if menu === phonesMenu, !devices.isEmpty {
-            let title = menu.addItem(withTitle: "Show on stage:", action: nil, keyEquivalent: "")
-            title.isEnabled = false
-        }
+
         for device in devices {
             let item = menu.addItem(withTitle: device.name, action: #selector(toggleDevice(_:)), keyEquivalent: "")
             item.representedObject = device.id
             item.state = device.isHidden ? .off : .on
             item.target = self
         }
-        if devices.isEmpty { menu.addItem(withTitle: "No Devices Connected", action: nil, keyEquivalent: "") }
+        if devices.isEmpty { menu.addItem(withTitle: "No Phones Connected", action: nil, keyEquivalent: "") }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Pair Android over Wi-Fi…", action: #selector(pairWiFi), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Connect Android with a Pairing Code…", action: #selector(connectWiFi), keyEquivalent: "").target = self
-        menu.addItem(.separator())
-        let iPhone = menu.addItem(withTitle: airPlay == nil ? "iPhone over Wi-Fi is unavailable" : "iPhone over Wi-Fi: Screen Mirroring → MirrorDesk",
-                                  action: nil, keyEquivalent: "")
-        iPhone.isEnabled = false
+        menu.addItem(withTitle: "Connect a Phone…", action: #selector(showConnect(_:)), keyEquivalent: "").target = self
     }
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(togglePresenting): item.state = stage.presenting ? .on : .off
+        case #selector(togglePresenting): item.title = stage.presenting ? "Stop Presenting" : "Present"
         case #selector(toggleOnTop): item.state = window.level == .floating ? .on : .off
-        case #selector(setQuality(_:)): item.state = item.representedObject as? String == Settings.quality.rawValue ? .on : .off
-        case #selector(toggleHEVC): item.state = Settings.hevc ? .on : .off
-        case #selector(toggleTouches): item.state = Settings.showTouches ? .on : .off
         default: break
         }
         return true
@@ -360,6 +406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func togglePresenting() {
         stage.presenting.toggle()
         for popOut in popOuts.keys { (popOut.contentView as? StageView)?.presenting = stage.presenting }
+        applyCleanStatusBar()
         updateToolbar()
     }
 
@@ -387,22 +434,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         switch id {
         case Self.addID:
-            let item = NSMenuToolbarItem(itemIdentifier: id)
-            let menu = NSMenu()
-            menu.addItem(withTitle: "Pair Android over Wi-Fi…", action: #selector(pairWiFi), keyEquivalent: "").target = self
-            menu.addItem(withTitle: "Connect Android with a Pairing Code…", action: #selector(connectWiFi), keyEquivalent: "").target = self
-            menu.addItem(.separator())
-            menu.addItem(withTitle: "Mirror an iPhone over Wi-Fi…", action: #selector(explainIPhone), keyEquivalent: "").target = self
-            item.menu = menu
-            item.showsIndicator = true
-            item.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "Add phone")
-            item.label = "Add Phone"
-            item.toolTip = "Connect another phone"
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "Connect a Phone")
+            item.label = "Connect"
+            item.toolTip = "Connect a phone (⌘N)"
+            item.isBordered = true
+            item.target = self
+            item.action = #selector(showConnect(_:))
             return item
         case Self.phonesID:
             let item = NSMenuToolbarItem(itemIdentifier: id)
-            phonesMenu.delegate = self
-            item.menu = phonesMenu
+            toolbarPhonesMenu.delegate = self // same contents as the Phones menu
+            item.menu = toolbarPhonesMenu
             item.showsIndicator = true
             item.image = NSImage(systemSymbolName: "iphone.gen3", accessibilityDescription: "Phones")
             item.label = "Phones"
@@ -415,6 +458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             item.isBordered = true
             item.target = self
             item.action = #selector(togglePresenting)
+            if #available(macOS 26, *) { item.style = .prominent } // the one primary action
             presentItem = item
             updateToolbar()
             return item
@@ -441,42 +485,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         pinItem?.image = NSImage(systemSymbolName: pinned ? "pin.fill" : "pin", accessibilityDescription: "Keep on Top")
     }
 
-    @objc private func explainIPhone() {
-        let alert = NSAlert()
-        alert.messageText = "Mirror an iPhone over Wi-Fi"
-        alert.informativeText = """
-            1. Put the iPhone on the same Wi-Fi as this Mac.
-            2. Open Control Center (swipe down from the top-right corner).
-            3. Tap Screen Mirroring and choose “MirrorDesk”.
-
-            Nothing needs to be installed on the iPhone. To stop, tap Stop Mirroring in the same place.
-            """
-        alert.runModal()
-    }
-
-    @objc private func setQuality(_ item: NSMenuItem) {
-        guard let quality = (item.representedObject as? String).flatMap(Quality.init) else { return }
-        Settings.quality = quality
-        restartAndroid()
-    }
-
-    @objc private func toggleHEVC() { Settings.hevc.toggle(); restartAndroid() }
-    @objc private func toggleTouches() { Settings.showTouches.toggle(); restartAndroid() }
-
     private func restartAndroid() {
         for case let device as AndroidDevice in devices where !device.isHidden && device.isMirroring { device.restart() }
-    }
-
-    @objc func pairWiFi() {
-        if pairingWindow == nil {
-            let window = PairingWindow(wireless: wireless)
-            window.onUseCode = { [weak self] in self?.connectWiFi() }
-            window.onClose = { [weak self] in
-                DispatchQueue.main.async { self?.pairingWindow = nil } // after the close finishes
-            }
-            pairingWindow = window
-        }
-        pairingWindow?.show()
     }
 
     @objc private func connectWiFi() {

@@ -12,6 +12,7 @@ macOS can mirror one iPhone. MirrorDesk is for mobile developers who need to dem
 - **Presentation Mode** (⇧⌘P) hides names and buttons so only the phones are visible.
 - **Control Android from the Mac:** click, drag, scroll, type, ⌘C / ⌘V. Right-click or Esc goes back.
 - **Finger touches are shown** on Android, so viewers can follow what you tap.
+- **Made for presenting.** Present (⇧⌘P) leaves only the phones on a neutral stage, with device frames and a ripple wherever you click. Android phones switch to a clean status bar (9:41, full battery, no notification icons) and switch back when you stop.
 - **Phone audio** through the Mac, off by default so it doesn't echo in calls (Android 11 or later).
 - **Hide a phone, or open it in its own window.** Screenshots are saved to the Desktop.
 - **No cables needed.** iPhones mirror over Wi-Fi with Screen Mirroring (MirrorDesk shows up like an Apple TV). Android phones pair once by scanning a QR code, then reconnect by themselves.
@@ -34,6 +35,8 @@ cd MirrorDesk
 ./scripts/build-app.sh
 open dist/MirrorDesk.app
 ```
+
+Everything starts from **Connect a Phone…** (⌘N), which has a tab for each way to connect and shows whether it's ready. Settings (⌘,) has the stage background, device frames, click ripples and Android video quality.
 
 The first time it runs, allow MirrorDesk to **find devices on your local network**. Without that, neither phone type can connect over Wi-Fi. (Change it later in System Settings → Privacy & Security → Local Network.)
 

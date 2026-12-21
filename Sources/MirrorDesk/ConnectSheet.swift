@@ -34,6 +34,9 @@ final class ConnectSheet: NSObject {
     init(wireless: WirelessADB) {
         self.wireless = wireless
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 540), styleMask: [.titled], backing: .buffered, defer: false)
+        // The QR code is a pairing password: keep it out of screen recordings and shares where
+        // macOS honors this.
+        window.sharingType = .none
         settingsButton = NSButton(title: "Open Local Network Settings…", target: nil, action: nil)
 
         let iPhone = Self.page(symbol: "iphone.radiowaves.left.and.right", title: "Mirror an iPhone over Wi-Fi", steps: [

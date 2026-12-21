@@ -27,7 +27,7 @@ public final class AirPlayMirrorStream {
             let header = readOffset
             let size = Int(UInt32(buffer[header]) | UInt32(buffer[header + 1]) << 8 |
                            UInt32(buffer[header + 2]) << 16 | UInt32(buffer[header + 3]) << 24)
-            guard size <= 64 * 1024 * 1024 else { throw MirrorError("Bad video packet") }
+            guard size <= 16 * 1024 * 1024 else { throw MirrorError("Bad video packet") }
             guard buffer.count - header - 128 >= size else { break }
             let type = buffer[header + 4]
             let payload = header + 128

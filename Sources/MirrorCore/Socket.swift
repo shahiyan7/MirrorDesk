@@ -60,6 +60,12 @@ public final class Socket: @unchecked Sendable {
         return ok ? SocketAddress(storage) : nil
     }
 
+    /// Reads give up (and `readSome` returns nil) after this long without data.
+    public func setReadTimeout(_ seconds: Int) {
+        var timeout = timeval(tv_sec: seconds, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    }
+
     public func shutdown() { _ = Darwin.shutdown(fd, SHUT_RDWR) }
 
     public func read(into buffer: UnsafeMutableRawPointer, count: Int) throws {

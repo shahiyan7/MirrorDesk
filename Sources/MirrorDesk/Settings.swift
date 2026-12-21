@@ -40,6 +40,18 @@ enum Settings {
         set { store.set(newValue, forKey: "cleanStatusBar") }
     }
 
+    /// Ask before an unknown iPhone's screen appears. Anyone on the same Wi-Fi can see MirrorDesk
+    /// in Screen Mirroring, and the window is usually being shared in a meeting.
+    static var askBeforeMirroring: Bool {
+        get { store.object(forKey: "askBeforeMirroring") as? Bool ?? true }
+        set { store.set(newValue, forKey: "askBeforeMirroring") }
+    }
+    /// Pairing keys of iPhones the user chose to always allow.
+    static var trustedIPhones: [String] {
+        get { store.stringArray(forKey: "trustedIPhones") ?? [] }
+        set { store.set(newValue, forKey: "trustedIPhones") }
+    }
+
     /// Live fps, bitrate and lag over each phone.
     static var showStats: Bool {
         get { store.bool(forKey: "showStats") }

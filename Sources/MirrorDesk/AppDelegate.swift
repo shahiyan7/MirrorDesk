@@ -165,7 +165,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             DispatchQueue.main.async { self?.airPlayVisible = visible; self?.updateWelcome() }
         }
         receiver.onMirrorEnd = { [weak self] peer in
-            DispatchQueue.main.async { self?.remove { ($0 as? AirPlayDevice)?.stream == peer.stream }; self?.updateStage() }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let alert = self.approvals.removeValue(forKey: peer.stream) { self.window.endSheet(alert.window, returnCode: .abort) }
+                self.remove { ($0 as? AirPlayDevice)?.stream == peer.stream }
+                self.updateStage()
+            }
         }
         do {
             try receiver.start()
@@ -235,7 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func addDemoDevices() {
         let waiting = Device(id: "demo-1", name: "Pixel 8")
         waiting.videoSize = CGSize(width: 1080, height: 2400)
-        let iPhone = Device(id: "demo-2", name: "Shahiyan's iPhone")
+        let iPhone = Device(id: "demo-2", name: "iPhone 17 Pro")
         iPhone.videoSize = CGSize(width: 1179, height: 2556)
         iPhone.status = "Waiting for the picture…"
         add(waiting); add(iPhone)
@@ -243,7 +248,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         updateStage()
     }
 
+    /// iPhones waiting for the user to allow them, by stream.
+    private var approvals: [UUID: NSAlert] = [:]
+
     private func airPlayStarted(_ peer: AirPlayReceiver.Peer, decoder: AirPlayDecoder) {
+        guard Settings.askBeforeMirroring, !Settings.trustedIPhones.contains(peer.key) else {
+            showAirPlay(peer, decoder: decoder)
+            return
+        }
+        // The stream runs meanwhile, but nothing reaches the screen until the user allows it.
+        let alert = NSAlert()
+        alert.messageText = "Allow “\(peer.name)” to mirror?"
+        alert.informativeText = "Its screen will appear in MirrorDesk. Only allow iPhones you recognize."
+        alert.addButton(withTitle: "Allow")
+        alert.addButton(withTitle: "Don't Allow").keyEquivalent = "\u{1b}"
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = "Always allow this iPhone"
+        approvals[peer.stream] = alert
+        NSApp.requestUserAttention(.criticalRequest)
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self, self.approvals.removeValue(forKey: peer.stream) != nil || response == .alertFirstButtonReturn else {
+                return // the iPhone already stopped
+            }
+            if response == .alertFirstButtonReturn {
+                if alert.suppressionButton?.state == .on, !peer.key.isEmpty {
+                    Settings.trustedIPhones = Array(Set(Settings.trustedIPhones + [peer.key]))
+                }
+                self.showAirPlay(peer, decoder: decoder)
+            } else {
+                self.airPlay?.disconnect(stream: peer.stream)
+            }
+        }
+        // Unanswered requests don't linger.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+            guard let self, let pending = self.approvals[peer.stream] else { return }
+            self.window.endSheet(pending.window, returnCode: .alertSecondButtonReturn)
+        }
+    }
+
+    private func showAirPlay(_ peer: AirPlayReceiver.Peer, decoder: AirPlayDecoder) {
         remove { $0.id == peer.id } // the same iPhone starting over
         let device = AirPlayDevice(peer: peer, decoder: decoder)
         device.onDisconnect = { [weak self] in self?.airPlay?.disconnect(stream: peer.stream) }
@@ -560,6 +603,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
         let values = fields.map { $0.stringValue.trimmingCharacters(in: .whitespaces) }
+        // Addresses are host:port and codes are digits; anything else is a typo, not a request.
+        let address = #/[A-Za-z0-9.:\[\]%_-]{1,100}:[0-9]{1,5}/#, code = #/[0-9]{6}/#
+        let valid = (values[0].isEmpty || values[0].wholeMatch(of: address) != nil)
+            && (values[1].isEmpty || values[1].wholeMatch(of: address) != nil)
+            && (values[2].isEmpty || values[2].wholeMatch(of: code) != nil)
+        guard valid else {
+            let problem = NSAlert()
+            problem.messageText = "Check the address and code"
+            problem.informativeText = "Addresses look like 192.168.1.20:37123 and the pairing code is 6 digits."
+            problem.runModal()
+            return
+        }
         let adb = adb
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var failure: String?

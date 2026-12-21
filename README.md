@@ -111,9 +111,13 @@ Known limits:
 - Local builds are signed ad hoc, so macOS may ask for Camera access again after a rebuild.
 - Distributing the app to other Macs needs an Apple Developer ID: set `SIGN_IDENTITY` when building, then notarize it.
 
+## Security
+
+MirrorDesk listens on your local network so iPhones can find it, so by default it asks before showing any iPhone's screen, and remembers only iPhones you choose to always allow. See [SECURITY.md](SECURITY.md) for what is exposed, the defenses, and how to report a vulnerability.
+
 ## License
 
-Because it includes PlayFair (GPL-3.0), MirrorDesk as a whole is distributed under the **GNU GPL v3**: anyone you give the app to must be able to get its source code. Keep that in mind before selling it as closed source.
+MirrorDesk is free software under the **GNU GPL v3** (see [LICENSE](LICENSE)), because it includes PlayFair (GPL-3.0): anyone you give the app to must be able to get its source code. Keep that in mind before selling it as closed source.
 
 ## Credits
 

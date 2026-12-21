@@ -33,7 +33,8 @@ public struct RTSPParser {
             headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
         }
         let length = Int(headers["content-length"] ?? "0") ?? 0
-        guard length >= 0, length < 16 * 1024 * 1024 else { throw MirrorError("Bad content length") }
+        // Real AirPlay bodies are a few KB at most.
+        guard length >= 0, length <= 1024 * 1024 else { throw MirrorError("Bad content length") }
         let bodyStart = end + 4
         guard buffer.count >= bodyStart + length else { return nil }
         let body = Array(buffer[bodyStart..<bodyStart + length])

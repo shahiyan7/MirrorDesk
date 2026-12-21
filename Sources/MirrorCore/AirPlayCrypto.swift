@@ -91,6 +91,8 @@ final class LegacyPairing {
     private var theirs: [UInt8] = []
     private var theirIdentity: Curve25519.Signing.PublicKey?
     private(set) var sharedSecret: [UInt8]?
+    /// The client proved it holds the private half of this Ed25519 key (hex), in pair-verify.
+    private(set) var verifiedIdentity: String?
 
     init(identity: Curve25519.Signing.PrivateKey) { self.identity = identity }
 
@@ -125,7 +127,9 @@ final class LegacyPairing {
         cipher.apply(&skipped)
         cipher.apply(&signature)
         let message = theirs + Array(ours.publicKey.rawRepresentation)
-        return theirIdentity.isValidSignature(signature, for: message) ? [] : nil
+        guard theirIdentity.isValidSignature(signature, for: message) else { return nil }
+        verifiedIdentity = theirIdentity.rawRepresentation.map { String(format: "%02x", $0) }.joined()
+        return []
     }
 
     private func cipher() -> AESCTR {

@@ -49,10 +49,17 @@ final class SettingsWindow: NSObject {
             Settings.deviceFrames = on; self?.onChange(.appearance)
         }
         let clicks = check("Show a ripple where you click a phone", Settings.showClicks) { on in Settings.showClicks = on }
+        let ask = check("Ask before an iPhone starts mirroring", Settings.askBeforeMirroring) { on in Settings.askBeforeMirroring = on }
+        let forget = ClosureButton(title: "Forget Allowed iPhones") {}
+        forget.bezelStyle = .push
+        forget.isEnabled = !Settings.trustedIPhones.isEmpty
+        forget.handler = { [unowned forget] in Settings.trustedIPhones = []; forget.isEnabled = false }
         return form([
             ("Stage background:", backdrop, nil),
             ("Phones:", frames, nil),
             ("", clicks, "Helps people in the meeting follow what you tap."),
+            ("Security:", ask, "Anyone on the same Wi-Fi can pick MirrorDesk in Screen Mirroring."),
+            ("", forget, nil),
         ])
     }
 

@@ -23,6 +23,9 @@ public final class AirPlayReceiver: @unchecked Sendable {
         public let name: String
         /// Different for every mirroring stream, to tell a stale end from a current one.
         public let stream: UUID
+        /// The iPhone's pairing key, proven in pair-verify. Unlike the name and device ID it
+        /// sends, this can't be faked, so it's what "always allow this iPhone" remembers.
+        public var key: String = ""
     }
 
     /// Called on a background thread when an iPhone starts mirroring. Return the handler for its
@@ -42,6 +45,9 @@ public final class AirPlayReceiver: @unchecked Sendable {
     private var services: [BonjourService] = []
     private let sessionsLock = NSLock()
     private var sessions: [UUID: Socket] = [:] // control connection of each mirroring stream
+    private var connections = 0
+    /// Enough for a room full of iPhones; stops a flood of connections from exhausting threads.
+    static let maxConnections = 12
 
     /// Ends one iPhone's mirroring, as if it had tapped Stop Mirroring.
     public func disconnect(stream: UUID) {
@@ -90,8 +96,19 @@ public final class AirPlayReceiver: @unchecked Sendable {
         let thread = Thread { [weak self] in
             while let socket = listener.accept() {
                 guard let self else { return }
+                let admitted = self.sessionsLock.withLock { () -> Bool in
+                    guard self.connections < Self.maxConnections else { return false }
+                    self.connections += 1
+                    return true
+                }
+                guard admitted else { socket.shutdown(); continue }
+                // iPhones send a heartbeat every couple of seconds; a silent connection is dead.
+                socket.setReadTimeout(60)
                 let session = AirPlaySession(receiver: self, socket: socket)
-                let worker = Thread { session.run() }
+                let worker = Thread { [weak self] in
+                    session.run()
+                    self?.sessionsLock.withLock { self?.connections -= 1 }
+                }
                 worker.name = "mirrordesk.airplay.session"
                 worker.start()
             }
@@ -210,14 +227,19 @@ private final class AirPlaySession: @unchecked Sendable {
     private func setup(_ plist: [String: Any]) -> [String: Any]? {
         var reply: [String: Any] = [:]
         if let ekey = plist["ekey"] as? Data {
-            guard let key = fairPlay.decryptKey(Array(ekey)) else {
+            // Only after pair-verify: it binds the stream key to a proven identity.
+            guard let key = pairing.verifiedIdentity else {
+                airPlayLog.error("SETUP before pair-verify")
+                return nil
+            }
+            guard let fpKey = fairPlay.decryptKey(Array(ekey)) else {
                 airPlayLog.error("SETUP: ekey of \(ekey.count) bytes before FairPlay finished")
                 return nil
             }
-            sessionKey = AirPlayKeys.sessionKey(fairPlayKey: key, sharedSecret: pairing.sharedSecret)
+            sessionKey = AirPlayKeys.sessionKey(fairPlayKey: fpKey, sharedSecret: pairing.sharedSecret)
             let name = plist["name"] as? String ?? plist["model"] as? String ?? "iPhone"
             let id = (plist["deviceID"] as? String).map { "airplay:" + $0 } ?? peer.id
-            peer = AirPlayReceiver.Peer(id: id, name: name, stream: UUID())
+            peer = AirPlayReceiver.Peer(id: id, name: String(name.prefix(64)), stream: UUID(), key: key)
             timing?.stop()
             timing = nil
             if var address = socket.peer, let port = (plist["timingPort"] as? NSNumber)?.uint16Value, port > 0 {
@@ -235,9 +257,9 @@ private final class AirPlaySession: @unchecked Sendable {
                     guard let sessionKey, let id = stream["streamConnectionID"] as? NSNumber else { return nil }
                     endMirror()
                     let keys = AirPlayKeys.videoKeys(sessionKey: sessionKey, streamConnectionID: id.uint64Value)
-                    guard let mirror = try? MirrorConnection(key: keys.key, iv: keys.iv) else { return nil }
+                    guard let mirror = try? MirrorConnection(key: keys.key, iv: keys.iv, from: socket.peer?.host) else { return nil }
                     self.mirror = mirror
-                    let streamPeer = AirPlayReceiver.Peer(id: peer.id, name: peer.name, stream: UUID())
+                    let streamPeer = AirPlayReceiver.Peer(id: peer.id, name: peer.name, stream: UUID(), key: peer.key)
                     let receiver = receiver
                     receiver.register(streamPeer.stream, socket: socket)
                     mirror.start(handler: receiver.onMirrorStart(streamPeer)) {
@@ -289,18 +311,27 @@ private final class MirrorConnection: @unchecked Sendable {
     private let lock = NSLock()
     private var socket: Socket?
     private var stopped = false
+    private let host: String?
     var port: UInt16 { listener.port }
 
-    init(key: [UInt8], iv: [UInt8]) throws {
+    /// `host`: only the iPhone on the control connection may send the video.
+    init(key: [UInt8], iv: [UInt8], from host: String?) throws {
         listener = try TCPListener()
         stream = AirPlayMirrorStream(key: key, iv: iv)
+        self.host = host
     }
 
     func start(handler: @escaping @Sendable (AirPlayMirrorStream.Event) -> Void, onEnd: @escaping @Sendable () -> Void) {
         let thread = Thread { [self] in
             defer { onEnd() }
-            guard let socket = listener.accept() else { return }
+            var accepted: Socket?
+            while let candidate = listener.accept() {
+                if host == nil || candidate.peer?.host == host { accepted = candidate; break }
+                candidate.shutdown() // someone else on the network
+            }
             listener.close()
+            guard let socket = accepted else { return }
+            socket.setReadTimeout(30)
             let proceed = lock.withLock { () -> Bool in
                 if stopped { return false }
                 self.socket = socket
@@ -370,7 +401,9 @@ private final class TimingReplier: @unchecked Sendable {
                 Self.put(Self.now(), into: &query, at: 24)
                 udp.send(query, to: client)
             }
-            guard let (packet, sender) = udp.receive(), packet.count >= 32, packet[1] & 0x7F == 0x52 else { continue }
+            // Only the iPhone gets answers: never a reflector for spoofed traffic.
+            guard let (packet, sender) = udp.receive(), sender.host == client.host,
+                  packet.count >= 32, packet[1] & 0x7F == 0x52 else { continue }
             // A query from the sender (0xD2): answer with origin = its transmit time.
             var reply: [UInt8] = [0x80, 0xD3, 0x00, 0x07] + [UInt8](repeating: 0, count: 28)
             reply[8..<16] = packet[24..<32]

@@ -152,7 +152,7 @@ final class AirPlayTests: XCTestCase {
         let names = Locked<[String]>([])
         let streamIDs = Locked<[UUID]>([])
         receiver.onMirrorStart = { peer in
-            names.mutate { $0.append(peer.name) }
+            names.mutate { $0.append(peer.name + " " + peer.key) }
             streamIDs.mutate { $0.append(peer.stream) }
             started.fulfill()
             return { event in if case .frame = event { framed.fulfill() } }
@@ -233,7 +233,9 @@ final class AirPlayTests: XCTestCase {
         let video = try Socket(localPort: dataPort)
         try video.write(Data(Self.mirrorPackets(sps: sps, pps: pps, frames: [[0, 0, 0, 2, 0x65, 1]], key: keys.key, iv: keys.iv)))
         wait(for: [started, framed], timeout: 5)
-        XCTAssertEqual(names.value, ["Test iPhone"])
+        // The pairing key the iPhone proved it holds, not anything it merely claimed.
+        let keyHex = phoneIdentity.publicKey.rawRepresentation.map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(names.value, ["Test iPhone " + keyHex])
 
         // Disconnect from the Mac: the iPhone's control connection is closed.
         receiver.disconnect(stream: try XCTUnwrap(streamIDs.value.first))
@@ -243,6 +245,36 @@ final class AirPlayTests: XCTestCase {
 
     func testTXTRecord() {
         XCTAssertEqual(BonjourService.txtRecord([("a", "1"), ("vv", "2")]), [3, 97, 61, 49, 4, 118, 118, 61, 50])
+    }
+}
+
+extension AirPlayTests {
+    /// Skipping pair-verify must not get a stream key: that's what ties a stream to an identity.
+    func testSetupRequiresPairVerify() throws {
+        let receiver = AirPlayReceiver(name: "T", identity: Curve25519.Signing.PrivateKey(), deviceID: [2, 0, 0, 0, 0, 2])
+        try receiver.start()
+        defer { receiver.stop() }
+        let control = try Socket(localPort: try XCTUnwrap(receiver.port))
+        var parser = RTSPParser()
+        func send(_ method: String, _ path: String, _ body: [UInt8]) throws -> Int {
+            try control.write(Data("\(method) \(path) RTSP/1.0\r\nCSeq: 1\r\nContent-Length: \(body.count)\r\n\r\n".utf8) + Data(body))
+            while true {
+                if let reply = try parser.next() { return Int(reply.path) ?? 0 }
+                guard let data = control.readSome() else { throw MirrorError("closed") }
+                parser.append(data)
+            }
+        }
+        XCTAssertEqual(try send("POST", "/fp-setup", [0x46, 0x50, 0x4C, 0x59, 3, 1, 1, 0, 0, 0, 0, 4, 2, 0, 1, 0xBB]), 200)
+        XCTAssertEqual(try send("POST", "/fp-setup", [0x46, 0x50, 0x4C, 0x59, 3, 1, 3, 0, 0, 0, 0, 0x98, 1] + (13..<164).map { UInt8($0 & 0xFF) }), 200)
+        let setup = Array(try PropertyListSerialization.data(fromPropertyList: ["ekey": Data(count: 72), "eiv": Data(count: 16)],
+                                                             format: .binary, options: 0))
+        XCTAssertEqual(try send("SETUP", "rtsp://x/1", setup), 400)
+    }
+
+    func testRejectsOversizedBodies() {
+        var parser = RTSPParser()
+        parser.append(Data("POST /fp-setup RTSP/1.0\r\nContent-Length: 2000000\r\n\r\n".utf8))
+        XCTAssertThrowsError(try parser.next())
     }
 }
 

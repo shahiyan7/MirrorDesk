@@ -94,4 +94,16 @@ final class CoreTests: XCTestCase {
         }
         XCTAssertEqual(StageLayout.frames(sizes: [phone], in: CGRect(x: 0, y: 0, width: 10, height: 10), gap: 5, footer: 40), [.zero])
     }
+
+    func testOnePerPhone() {
+        let mdns = ADBDevice(serial: "adb-ZA222-LKcQ._adb-tls-connect._tcp", state: "device", model: "moto")
+        let ip = ADBDevice(serial: "192.168.1.142:43441", state: "device", model: "moto")
+        let usb = ADBDevice(serial: "ZA222", state: "device", model: "moto")
+        let other = ADBDevice(serial: "R5CT", state: "unauthorized", model: nil)
+        let pixel = ADBDevice(serial: "10.0.0.9:5555", state: "device", model: "Pixel")
+        let ids = [mdns.serial: "ZA222", ip.serial: "ZA222", usb.serial: "ZA222", pixel.serial: "P1"]
+        XCTAssertEqual(ADBDevice.onePerPhone([ip, mdns, other, pixel], hardware: ids), [mdns, other, pixel])
+        XCTAssertEqual(ADBDevice.onePerPhone([ip, mdns, usb], hardware: ids), [usb])
+        XCTAssertEqual(ADBDevice.onePerPhone([ip], hardware: [:]), [ip]) // not identified yet: still shown
+    }
 }

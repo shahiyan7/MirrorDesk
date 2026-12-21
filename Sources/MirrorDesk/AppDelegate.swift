@@ -81,12 +81,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func trackAndroid() {
         let adb = adb
         let thread = Thread { [weak self] in
+            var hardware: [String: String] = [:] // transport serial → the phone's own serial
             while true {
                 var problem: String?
                 do {
                     try adb.ensureServer()
                     try adb.trackDevices { list in
-                        DispatchQueue.main.async { self?.androidChanged(list, problem: nil) }
+                        // Learn each new ready transport's phone, so one phone shows once.
+                        for device in list where device.isReady && hardware[device.serial] == nil {
+                            let reply = (try? adb.open("shell:getprop ro.serialno", on: device.serial))?.readToEnd()
+                            let id = reply.map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+                            if !id.isEmpty { hardware[device.serial] = id }
+                        }
+                        hardware = hardware.filter { entry in list.contains { $0.serial == entry.key } }
+                        let phones = ADBDevice.onePerPhone(list, hardware: hardware)
+                        DispatchQueue.main.async { self?.androidChanged(phones, problem: nil) }
                     }
                 } catch { problem = error.localizedDescription }
                 let message = ADBClient.findExecutable() == nil ? problem : nil

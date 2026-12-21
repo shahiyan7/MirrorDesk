@@ -18,6 +18,33 @@ public struct ADBDevice: Equatable, Sendable {
             return ADBDevice(serial: String(fields[0]), state: String(fields[1]), model: model)
         }
     }
+
+    /// How the phone is attached. USB is the steadiest, then adb's own Wi-Fi discovery, then a
+    /// typed address.
+    public var link: Int {
+        if serial.hasPrefix("adb-") && serial.contains("._adb-tls-connect.") { return 1 }
+        if serial.contains(":") { return 2 }
+        return 0
+    }
+
+    /// One entry per phone. The same phone can be reachable several ways at once (USB and Wi-Fi,
+    /// or Wi-Fi twice when adb and we both connected). `hardware` maps a transport serial to the
+    /// phone's own serial number (ro.serialno), known only for ready transports.
+    public static func onePerPhone(_ list: [ADBDevice], hardware: [String: String]) -> [ADBDevice] {
+        var best: [String: ADBDevice] = [:]
+        for device in list where device.isReady {
+            guard let id = hardware[device.serial] else { continue }
+            if let current = best[id], current.link <= device.link { continue }
+            best[id] = device
+        }
+        let kept = Set(best.values.map(\.serial))
+        let covered = Set(best.keys)
+        return list.filter { device in
+            if kept.contains(device.serial) { return true }
+            if let id = hardware[device.serial], covered.contains(id) { return false } // a duplicate
+            return !device.isReady || hardware[device.serial] == nil
+        }
+    }
 }
 
 /// Speaks the adb *server* protocol directly, so nothing is spawned per operation

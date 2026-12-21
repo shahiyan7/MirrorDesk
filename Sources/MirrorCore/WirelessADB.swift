@@ -95,12 +95,13 @@ public final class WirelessADB: @unchecked Sendable {
         let justPaired = phone.host == pairedHost
         let adb = adb
         // Give adb's own discovery a moment so the same phone isn't connected twice.
-        work.asyncAfter(deadline: .now() + (justPaired ? 2 : 4)) { [weak self] in
+        work.asyncAfter(deadline: .now() + 6) { [weak self] in
             var result: Result<String, Error> = .success(phone.address)
             do {
                 try adb.ensureServer()
                 let list = ADBDevice.parseList(try adb.query("host:devices"))
-                let already = list.contains { $0.serial == phone.address || $0.serial.hasPrefix(phone.name) }
+                // adb names phones it found itself after their service ("adb-<serial>-<id>").
+                let already = list.contains { $0.serial == phone.address || $0.serial.hasPrefix(phone.name) || $0.serial.hasPrefix("adb-") && $0.serial.contains(phone.name) }
                 if !already {
                     let reply = try adb.query("host:connect:\(phone.address)")
                     if !reply.hasPrefix("connected") && !reply.hasPrefix("already connected") { throw MirrorError(reply) }

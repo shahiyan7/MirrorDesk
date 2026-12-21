@@ -4,18 +4,23 @@ import Foundation
 /// Advertises a service on the local network until released.
 public final class BonjourService: @unchecked Sendable {
     private var ref: DNSServiceRef?
+    /// Called on `queue` once the network has the service (true) or refused it (false). macOS holds
+    /// the answer back until the user decides on local network access.
+    public var onResult: @Sendable (Bool) -> Void = { _ in }
 
     /// `txt` pairs become the TXT record, in order.
     public init(name: String, type: String, port: UInt16, txt: [(String, String)], queue: DispatchQueue) throws {
         let record = Self.txtRecord(txt)
+        let context = Unmanaged.passUnretained(self).toOpaque() // `ref` dies with self, so callbacks can't outlive it
         let status = record.withUnsafeBytes { bytes in
             DNSServiceRegister(&ref, 0, 0, name, type, nil, nil, port.bigEndian, UInt16(bytes.count), bytes.baseAddress,
-                               { _, _, error, name, type, _, _ in
+                               { _, _, error, name, type, _, context in
+                if let context { Unmanaged<BonjourService>.fromOpaque(context).takeUnretainedValue().onResult(error == kDNSServiceErr_NoError) }
                 // Asynchronous failures (e.g. local network access denied) only show up here.
                 let service = name.map { String(cString: $0) } ?? "?", kind = type.map { String(cString: $0) } ?? "?"
                 if error == kDNSServiceErr_NoError { NSLog("MirrorDesk: advertising %@ as %@", kind, service) }
                 else { NSLog("MirrorDesk: advertising %@ failed (%d)", kind, error) }
-            }, nil)
+            }, context)
         }
         guard status == kDNSServiceErr_NoError, let ref else { throw MirrorError("Cannot advertise \(type) (\(status))") }
         DNSServiceSetDispatchQueue(ref, queue)

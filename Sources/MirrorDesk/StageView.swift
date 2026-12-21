@@ -5,6 +5,12 @@ import MirrorCore
 final class StageView: NSView {
     private let background = CAGradientLayer()
     private let hint = NSTextField(wrappingLabelWithString: "")
+    /// Shown instead of the hint when no phone is connected at all. Only the main stage has one.
+    var welcome: WelcomeView? {
+        didSet { welcomeScroll.documentView = welcome; updateEmptyState() }
+    }
+    private let welcomeScroll = NSScrollView()
+    var showsWelcome = false { didSet { updateEmptyState() } }
     private(set) var devices: [Device] = []
 
     var presenting = false { didSet { devices.forEach { $0.tile.showsFooter = !presenting }; needsLayout = true } }
@@ -22,6 +28,11 @@ final class StageView: NSView {
         hint.textColor = .secondaryLabelColor
         hint.isSelectable = false
         addSubview(hint)
+        welcomeScroll.drawsBackground = false
+        welcomeScroll.hasVerticalScroller = true
+        welcomeScroll.autohidesScrollers = true
+        welcomeScroll.isHidden = true
+        addSubview(welcomeScroll)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -37,7 +48,12 @@ final class StageView: NSView {
                 device.didMoveWindow()
             }
         }
-        hint.isHidden = !newDevices.isEmpty
+        updateEmptyState()
+    }
+
+    private func updateEmptyState() {
+        welcomeScroll.isHidden = !(devices.isEmpty && showsWelcome && welcome != nil)
+        hint.isHidden = !devices.isEmpty || (showsWelcome && welcome != nil)
         needsLayout = true
     }
 
@@ -50,6 +66,13 @@ final class StageView: NSView {
         for (device, frame) in zip(devices, frames) {
             device.tile.frame = CGRect(x: frame.minX, y: frame.minY, width: frame.width,
                                        height: frame.height + footer).integral
+        }
+        welcomeScroll.frame = bounds
+        if let welcome {
+            // As tall as the window, or taller (and scrollable) when the cards don't fit.
+            welcome.frame = CGRect(x: 0, y: 0, width: welcomeScroll.contentSize.width, height: bounds.height)
+            welcome.layoutSubtreeIfNeeded()
+            welcome.frame.size.height = max(bounds.height, welcome.fittingHeight)
         }
         let width = min(480, max(0, bounds.width - 60))
         let height = hint.sizeThatFits(NSSize(width: width, height: 1000)).height

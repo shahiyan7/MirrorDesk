@@ -31,6 +31,9 @@ public final class AirPlayReceiver: @unchecked Sendable {
     /// The iPhone stopped mirroring or went away.
     public var onMirrorEnd: @Sendable (Peer) -> Void = { _ in }
 
+    /// Whether iPhones can see us: true once advertised, false if the network refused it.
+    public var onAdvertised: @Sendable (Bool) -> Void = { _ in }
+
     public let name: String
     let identity: Curve25519.Signing.PrivateKey
     let deviceID: String // looks like a MAC address
@@ -66,8 +69,10 @@ public final class AirPlayReceiver: @unchecked Sendable {
         // Any free port: macOS's own AirPlay Receiver already holds 7000.
         let listener = try TCPListener()
         self.listener = listener
+        let airPlay = try BonjourService(name: name, type: "_airplay._tcp", port: listener.port, txt: airPlayTXT, queue: queue)
+        airPlay.onResult = { [weak self] ok in self?.onAdvertised(ok) }
         services = [
-            try BonjourService(name: name, type: "_airplay._tcp", port: listener.port, txt: airPlayTXT, queue: queue),
+            airPlay,
             try BonjourService(name: deviceID.replacingOccurrences(of: ":", with: "") + "@" + name, type: "_raop._tcp",
                                port: listener.port, txt: raopTXT, queue: queue),
         ]

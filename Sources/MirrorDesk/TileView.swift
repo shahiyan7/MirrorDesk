@@ -3,7 +3,7 @@ import MirrorCore
 
 /// A phone screen with its name and buttons underneath.
 final class TileView: NSView {
-    static let footerHeight: CGFloat = 58
+    static let footerHeight: CGFloat = 64
 
     private unowned let device: Device
     let video: VideoView
@@ -11,7 +11,7 @@ final class TileView: NSView {
     private let statusLabel = NSTextField(wrappingLabelWithString: "")
     private let retryButton = NSButton(title: "Try Again", target: nil, action: nil)
     private var buttons: [NSButton] = []
-    private static let buttonSize: CGFloat = 26, buttonGap: CGFloat = 4
+    private static let buttonSize: CGFloat = 32, buttonGap: CGFloat = 6
     private var audioButton: NSButton?
 
     var onPopOut: () -> Void = {}
@@ -59,9 +59,13 @@ final class TileView: NSView {
 
     @discardableResult
     private func add(_ symbol: String, _ help: String, _ action: Selector) -> NSButton {
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: help) ?? NSImage()
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: help)?
+            .withSymbolConfiguration(.init(pointSize: 15, weight: .medium)) ?? NSImage()
         let button = NSButton(image: image, target: self, action: action)
-        button.isBordered = false
+        // A highlight appears under the pointer, so these read as buttons, not decoration.
+        button.bezelStyle = .accessoryBarAction
+        button.showsBorderOnlyWhileMouseInside = true
+        button.contentTintColor = .labelColor
         button.toolTip = help
         button.setAccessibilityLabel(help)
         buttons.append(button)
@@ -75,7 +79,8 @@ final class TileView: NSView {
         retryButton.isHidden = !device.canRetry || device.status == nil
         nameLabel.isHidden = !showsFooter
         audioButton?.image = NSImage(systemSymbolName: device.audioEnabled ? "speaker.wave.2.fill" : "speaker.slash",
-                                     accessibilityDescription: "Phone audio")
+                                     accessibilityDescription: "Phone audio")?
+            .withSymbolConfiguration(.init(pointSize: 15, weight: .medium))
         video.renderer.layer.opacity = device.status == nil ? 1 : 0.35
         needsLayout = true
     }

@@ -10,6 +10,20 @@ macOS mirrors only one iPhone, and only yours. MirrorDesk is for mobile develope
 
 ![MirrorDesk mirroring two Android phones side by side on a Mac](docs/screenshot.png)
 
+## Download
+
+<a href="https://github.com/shahiyan7/MirrorDesk/releases/latest/download/MirrorDesk.dmg"><img src="https://img.shields.io/badge/Download-MirrorDesk.dmg-0071e3?style=for-the-badge&logo=apple&logoColor=white" alt="Download MirrorDesk for Mac" height="44"></a>
+
+**[Download MirrorDesk.dmg](https://github.com/shahiyan7/MirrorDesk/releases/latest/download/MirrorDesk.dmg)**: free, for macOS 14 or later, Apple Silicon and Intel. [All releases](https://github.com/shahiyan7/MirrorDesk/releases)
+
+1. Open the DMG and drag **MirrorDesk** onto **Applications**.
+2. Open MirrorDesk. The first time, macOS says it can't check the app for malware, because it isn't notarized by Apple (that needs a paid developer account). To open it anyway: **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to MirrorDesk, and confirm. You only do this once.
+
+   Or in Terminal: `xattr -dr com.apple.quarantine /Applications/MirrorDesk.app`
+3. For Android phones, install adb: `brew install android-platform-tools` (or Android Studio).
+
+Prefer to build it yourself? See [Build and run](#build-and-run).
+
 ## Features
 
 - **Mirror multiple phones at once.** Android and iPhone side by side in one window, arranged automatically and following rotation.
